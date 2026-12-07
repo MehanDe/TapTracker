@@ -1,53 +1,53 @@
-# Tap Tracker (cloud sync)
+# Tap Tracker
 
-Tracks your Apple Pay taps and syncs them through your own free Firebase project. Sign in on any device and see the same data. It survives clearing Safari.
+A small, private web app that tracks credit card taps and shows where your money went. It runs as static files on GitHub Pages and stores each person's data in their own free Firebase project, behind a sign-in.
 
-Files: `index.html` (the app), `firebase-config.js` (your Firebase settings), `firestore.rules` (security rules).
+## What it does
 
-## 1. Create the free Firebase project (about 5 minutes)
+- Logs card taps from the iPhone Shortcuts "Transaction" automation, and lets you add purchases by hand.
+- Shows a total for each spending period, a breakdown by category, and an activity list.
+- Sorts merchants into categories automatically, with your own rules and a note field for "Other".
+- Keeps a saved list of cards with a default.
+- Lets you choose the day each period starts, and an optional budget.
+- Syncs across devices and exports or imports CSV backups.
 
-1. Go to https://console.firebase.google.com and sign in with a Google account.
-2. **Create a project** (any name, e.g. `tap-tracker`). You can turn Google Analytics off.
-3. **Build → Authentication → Get started → Email/Password → Enable → Save.**
-4. **Build → Firestore Database → Create database.** Choose a location near you (e.g. `northamerica-northeast1` Montréal or `northamerica-northeast2` Toronto), start in **production mode**.
-5. In Firestore, open the **Rules** tab, replace everything with the contents of `firestore.rules`, and click **Publish**. This makes your data readable and writable only by you.
-6. **Project settings (gear icon) → General → Your apps → Web (`</>`)** → register an app (skip Hosting). Copy the `firebaseConfig` values.
-7. Paste those values into `firebase-config.js`.
 
-Stay on the free **Spark** plan. No payment method is needed for this app.
+## Set up your own copy
 
-## 2. Deploy on GitHub Pages
+### 1. Firebase
 
-1. Create a GitHub repo and upload `index.html`, `firebase-config.js`, `firestore.rules` and this README.
+1. Create a project at https://console.firebase.google.com on the free Spark plan.
+2. **Authentication → Sign-in method → Email/Password → Enable.**
+3. **Firestore Database → Create database** (production mode, a region near you).
+4. **Project settings → Your apps → Web app.** Copy the config values into `firebase-config.js`.
+
+### 2. Publish the security rules
+
+Firestore Database → **Rules**. Replace everything with the contents of `firestore.rules`, then **Publish**. The rules let each signed-in user read and write only their own data, and they check the fields and sizes of everything saved.
+
+### 3. Host it on GitHub Pages
+
+1. Put the app files in a repository. GitHub Pages on a free account needs a public repository.
 2. **Settings → Pages → Deploy from a branch → `main` → `/ (root)`.**
-3. Your app is at `https://<your-username>.github.io/<repo-name>/`.
-4. Back in Firebase: **Authentication → Settings → Authorized domains → Add domain** and add `<your-username>.github.io`. Without this, sign-in will fail.
+3. In Firebase, add `<your-username>.github.io` under **Authentication → Settings → Authorized domains**.
 
-## 3. First sign-in
+### 4. Create your account, then lock sign-ups
 
-Open the app in Safari, enter your email and a password, and tap **Create account**. Afterwards, to stop anyone else from creating accounts, go to Firebase **Authentication → Settings → User actions** and turn off **Enable create (sign-up)**. Your own account keeps working, and the security rules already stop anyone from seeing your data.
+Open your site, create an account, then turn off **Enable create (sign-up)** under Firebase **Authentication → Settings → User actions**.
 
-## 4. Auto-log every tap (iOS Shortcuts)
+### 5. Log taps automatically
 
-1. **Shortcuts → Automation → + → Transaction.**
-2. Pick the cards to watch, then **Next**.
-3. Add **Open URL** with:
+Follow `SHORTCUT.md`.
 
-   ```
-   https://<your-username>.github.io/<repo-name>/?amt=[Amount]&merchant=[Merchant]&card=[Card or Pass]
-   ```
+## Security notes
 
-   Insert the variables from the Transaction input. Add a **URL Encode** step on Merchant first.
-4. Choose **Run Immediately**.
-
-Each tap opens the app in Safari, which saves the tap to your cloud database. If you aren't signed in yet, or are offline, the tap is held on the phone and saved as soon as you sign in or reconnect.
-
-Keep using the app in **Safari** (bookmark it). Safari and a home-screen web app keep separate sign-ins on iPhone.
+- This repository contains no personal data. Your purchases are stored in your own Firebase project, never in the repository.
+- The Firebase web config in `firebase-config.js` identifies your project. It is meant to be public. Your data is protected by sign-in and the Firestore rules, not by hiding that file.
+- Restrict your API key to the services the app uses (Identity Toolkit API, Token Service API, Cloud Firestore API) in the Google Cloud console under **APIs & Services → Credentials**. Don't restrict it by website, or the iPhone Shortcut will be blocked.
+- Use a strong, unique password, and set a billing budget alert in Google Cloud as a safeguard.
+- The Shortcut token acts as your account. Keep it private, and change your password if a phone is lost.
+- `index.html` includes a content security policy so only the app's own code and Firebase can run.
 
 ## Free limits
 
-Firestore free tier: 1 GiB stored, 50,000 reads/day, 20,000 writes/day, 20,000 deletes/day. This app uses a tiny fraction of that.
-
-## Backup
-
-**Export CSV** downloads every transaction. **Import CSV** restores them without creating duplicates.
+Firestore's free tier covers 1 GiB of storage, 50,000 reads and 20,000 writes per day. Personal use stays far below that.
