@@ -116,3 +116,15 @@ dialog h2{font-size:1.2rem;margin-bottom:18px;letter-spacing:-.02em}
 .toast.err{background:var(--bad);color:#fff}
 .lead{color:var(--muted);margin-bottom:22px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* gear, settings sheet, search, comparison */
+.tools{display:flex;align-items:center;gap:4px}
+.tools .icon{margin-right:-8px}
+dialog.full{height:92dvh;max-height:none;overflow:auto;overscroll-behavior:contain}
+.sheethead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.sheethead h2{margin:0}
+.sheethead .textbtn{font-size:1rem;font-weight:600}
+input[type="search"]{margin-bottom:6px;-webkit-appearance:none}
+#compare{margin-top:4px}
+#settings .sheethead + .group{margin-top:20px}
+#settings #signOut{margin-bottom:10px}

@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, query, where, orderBy, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, query, where, orderBy, limit, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const $ = id => document.getElementById(id);
@@ -62,6 +62,9 @@ catch { const m = await import("https://www.gstatic.com/firebasejs/10.14.1/fireb
 let uid = null, tx = [], unsub = null, inboxUnsub = null, budget = 0, filterCat = null, editing = null;
 let cards = [], defaultCard = '';
 const inboxBusy = new Set();
+let known = new Map();            // merchant (lowercase) -> what you last did there, used for quick entry
+let prevTx = [], prevToken = 0;   // purchases from the period before the one on screen
+let sheetTouched = { card: false, cat: false };
 
 // A "month" runs from cycleDay of one month to the day before cycleDay of the next (default 23rd to 22nd).
 let cycleDay = 23;
@@ -86,7 +89,28 @@ async function addTx({amt, merchant, card, t, id, cat, note}){
   };
   await setDoc(doc(txCol(), id || keyId(when, a, rec.merchant, rec.card)), rec);
   ensureCard(rec.card);
+  remember(rec);
   return rec;
+}
+
+/* ---------- Quick entry: remember merchants ---------- */
+function remember(x){
+  const k = x.merchant.toLowerCase();
+  const old = known.get(k);
+  if (!old || x.t >= old.t) known.set(k, { merchant: x.merchant, card: x.card, cat: x.cat || '', note: x.note || '', t: x.t, n: (old ? old.n : 0) + 1 });
+  else old.n++;
+  fillMerchantList();
+}
+function fillMerchantList(){
+  const top = [...known.values()].sort((a, b) => b.n - a.n || b.t - a.t).slice(0, 150);
+  $('merchants').innerHTML = top.map(m => `<option value="${esc(m.merchant)}"></option>`).join('');
+}
+async function loadHistory(){
+  try {
+    const snap = await getDocs(query(txCol(), orderBy('t', 'desc'), limit(300)));
+    known = new Map();
+    snap.docs.slice().reverse().forEach(d => { const x = d.data(); if (x.merchant) remember({ merchant: x.merchant, card: x.card, cat: x.cat, note: x.note, t: x.t }); });
+  } catch {}
 }
 
 /* ---------- Cards ---------- */
@@ -174,6 +198,17 @@ function subscribe(){
     $('status').textContent = snap.metadata.fromCache && snap.metadata.hasPendingWrites ? 'Offline, will sync' : 'Synced';
     render();
   }, e => flash('Sync problem: ' + e.message, true));
+  loadPrev(ps);
+}
+async function loadPrev(ps){
+  const mine = ++prevToken;
+  const prevStart = cycleStart(view.getFullYear(), view.getMonth() - 1);
+  try {
+    const snap = await getDocs(query(txCol(), where('t', '>=', prevStart.getTime()), where('t', '<', ps.getTime())));
+    if (mine !== prevToken) return;
+    prevTx = snap.docs.map(d => ({ t: d.data().t, amt: d.data().amt }));
+  } catch { prevTx = []; }
+  if (mine === prevToken) render();
 }
 
 /* ---------- Render ---------- */
@@ -195,6 +230,18 @@ function render(){
   const now = new Date(), isCur = now >= ps && now < pe;
   const days = isCur ? Math.floor((now - ps) / 86400000) + 1 : Math.round((pe - ps) / 86400000);
   $('sub').textContent = tx.length ? `${tx.length} ${tx.length === 1 ? 'purchase' : 'purchases'}, about ${fmt(total/days)} a day` : (isCur ? 'Nothing spent yet this period' : 'Nothing spent in this period');
+
+  // compare with the period before: at the same point if this one is still running, otherwise in full
+  const cmp = $('compare');
+  if (prevTx.length && tx.length) {
+    const prevStart = cycleStart(view.getFullYear(), view.getMonth() - 1).getTime();
+    const upTo = isCur ? now.getTime() - ps.getTime() : Infinity;
+    const before = prevTx.filter(p => p.t - prevStart <= upTo).reduce((s, p) => s + p.amt, 0);
+    const diff = total - before;
+    cmp.hidden = false;
+    cmp.textContent = Math.abs(diff) < 0.5 ? `About the same as ${isCur ? 'this point last period' : 'the period before'}`
+      : `${fmt(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${isCur ? 'this point last period' : 'the period before'}`;
+  } else cmp.hidden = true;
 
   if (budget > 0) {
     $('budgetWrap').hidden = false;
@@ -219,7 +266,10 @@ function render(){
   // activity
   $('actTitle').textContent = filterCat ? `Activity: ${filterCat}` : 'Activity';
   $('clearFilter').hidden = !filterCat;
-  const list = filterCat ? tx.filter(x => catOf(x) === filterCat) : tx;
+  let list = filterCat ? tx.filter(x => catOf(x) === filterCat) : tx;
+  const term = $('search').value.trim().toLowerCase();
+  if (term) list = list.filter(x => [x.merchant, catOf(x), x.note || '', x.card].join(' ').toLowerCase().includes(term));
+  $('search').hidden = !tx.length;
   let html = '', lastLabel = '';
   list.forEach(x => {
     const lab = dayLabel(x.t);
@@ -228,7 +278,7 @@ function render(){
     const what = c === 'Other' && x.note ? x.note : c;
     html += `<button class="row" data-id="${esc(x.id)}"><span class="dot ${kc(c)}"></span><span class="who"><b>${esc(x.merchant)}</b><span>${esc(what)}, ${esc(x.card)}</span></span><span class="amt">${fmt(x.amt)}</span></button>`;
   });
-  $('list').innerHTML = html || '<p class="empty-note">No purchases yet. Tap to pay with a watched card, or use the + button to add one.</p>';
+  $('list').innerHTML = html || (term ? '<p class="empty-note">No purchases match your search.</p>' : '<p class="empty-note">No purchases yet. Tap to pay with a watched card, or use the + button to add one.</p>');
 }
 
 function renderRules(){
@@ -258,10 +308,12 @@ onAuthStateChanged(auth, async user => {
     } catch {}
     renderRules(); renderCards();
     subscribe();
+    loadHistory().then(fillMerchantList);
     watchInbox();
     await flushPending();
   } else {
-    uid = null; tx = []; cards = []; defaultCard = '';
+    uid = null; tx = []; cards = []; defaultCard = ''; known = new Map(); prevTx = [];
+    if ($('settings').open) $('settings').close();
     if (unsub) { unsub(); unsub = null; }
     if (inboxUnsub) { inboxUnsub(); inboxUnsub = null; }
     $('app').hidden = true; $('fab').hidden = true; $('auth').hidden = false;
@@ -280,6 +332,12 @@ async function copy(text, msg){
 }
 $('copyUid').onclick = () => copy(uid, 'User ID copied');
 $('copyToken').onclick = () => { const t = auth.currentUser && auth.currentUser.refreshToken; if (t) copy(t, 'Token copied'); else flash('Sign in again to get a token', true); };
+
+/* ---------- Settings sheet ---------- */
+$('gear').onclick = () => $('settings').showModal();
+$('closeSettings').onclick = () => $('settings').close();
+$('settings').addEventListener('click', e => { if (e.target === $('settings')) $('settings').close(); });
+$('search').oninput = render;
 
 /* ---------- Navigation, filter ---------- */
 $('prev').onclick = () => { view = new Date(view.getFullYear(), view.getMonth()-1, 1); subscribe(); };
@@ -302,6 +360,7 @@ function openSheet(x){
   $('sheetTitle').textContent = x ? 'Edit purchase' : 'Add a purchase';
   $('fAmt').value = x ? x.amt.toFixed(2) : '';
   $('fMerchant').value = x ? x.merchant : '';
+  sheetTouched = { card: !!x, cat: !!x };   // when adding, we may prefill from what you did last time
   fillCardSelect(x ? x.card : '');
   $('fCardNew').value = '';
   $('fCat').value = x ? (x.cat || '') : '';
@@ -313,8 +372,17 @@ function openSheet(x){
 }
 $('fab').onclick = () => openSheet(null);
 $('list').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const x = tx.find(t => t.id === b.dataset.id); if (x) openSheet(x); };
-$('fMerchant').oninput = refreshSheet;
-$('fCat').onchange = () => { refreshSheet(); if ($('fCat').value === 'Other') $('fNote').focus(); };
+$('fMerchant').oninput = () => {
+  // Known merchant: start with the card, category and note you used there last time (unless you've already chosen).
+  const m = !editing && known.get($('fMerchant').value.trim().toLowerCase());
+  if (m) {
+    if (!sheetTouched.card && m.card && (cards.includes(m.card) || m.card !== 'Card')) fillCardSelect(m.card);
+    if (!sheetTouched.cat && m.cat) { $('fCat').value = m.cat; $('fNote').value = m.cat === 'Other' ? m.note : ''; }
+  }
+  refreshSheet();
+};
+$('fCard').addEventListener('change', () => { sheetTouched.card = true; });
+$('fCat').onchange = () => { sheetTouched.cat = true; refreshSheet(); if ($('fCat').value === 'Other') $('fNote').focus(); };
 $('cancelBtn').onclick = () => sheet.close();
 sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
 
@@ -325,8 +393,7 @@ $('sheetForm').onsubmit = async e => {
   const merchant = $('fMerchant').value.trim() || 'Unknown';
   let card = $('fCard').value;
   if (card === '__new') {
-    card = $('fCardNew').value.trim().slice(0, 60);
-    if (!card) return flash('Type the new card name', true);
+    card = $('fCardNew').value.trim().slice(0, 60) || defaultCard || 'Card';
   }
   let cat = $('fCat').value;
   const note = cat === 'Other' ? $('fNote').value.trim().slice(0, 100) : '';
