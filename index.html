@@ -47,6 +47,7 @@
       </div>
       <div class="tools">
         <span class="status" id="status"></span>
+        <button class="icon" id="insBtn" aria-label="Insights"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11M12 20V4M19 20v-6"/></svg></button>
         <button class="icon" id="gear" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       </div>
     </header>
@@ -75,6 +76,50 @@
 
   </div>
 </main>
+
+<dialog id="insights" class="full">
+  <div class="sheethead">
+    <h2>Insights</h2>
+    <button class="textbtn" id="closeInsights" type="button">Done</button>
+  </div>
+  <div id="insBody">
+    <ul class="takes" id="insSummary"></ul>
+
+    <div class="filters">
+      <label for="insCat">Show</label>
+      <select id="insCat"></select>
+    </div>
+
+    <section class="ins">
+      <div class="head"><h3>Spending by period</h3><button class="textbtn" id="insTableBtn" type="button">View as table</button></div>
+      <p class="hint">Tap a column to look at that period. A paler top means a straight-line estimate for the rest of the period.</p>
+      <div class="chartwrap" id="insBarsWrap"><div class="bars" id="insBars"></div></div>
+      <div id="insTable" hidden></div>
+    </section>
+
+    <section class="ins">
+      <div class="head"><h3>Pace through the period</h3></div>
+      <div class="legend" id="insLegend"></div>
+      <div class="chartwrap" id="insPace"></div>
+    </section>
+
+    <section class="ins">
+      <div class="head"><h3>Categories</h3></div>
+      <p class="hint" id="insCatsHint">Change from the period before. Tap one to focus the charts on it.</p>
+      <div id="insCats"></div>
+    </section>
+
+    <section class="ins">
+      <div class="head"><h3>Top merchants</h3></div>
+      <div id="insMerchants"></div>
+    </section>
+
+    <section class="ins">
+      <div class="head"><h3>Charges that repeat</h3></div>
+      <div id="insRecurring"></div>
+    </section>
+  </div>
+</dialog>
 
 <dialog id="settings" class="full">
   <div class="sheethead">

@@ -2,6 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, query, where, orderBy, limit, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { createInsights } from "./insights.js";
 
 const $ = id => document.getElementById(id);
 const fmt = n => new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(n);
@@ -332,6 +333,16 @@ async function copy(text, msg){
 }
 $('copyUid').onclick = () => copy(uid, 'User ID copied');
 $('copyToken').onclick = () => { const t = auth.currentUser && auth.currentUser.refreshToken; if (t) copy(t, 'Token copied'); else flash('Sign in again to get a token', true); };
+
+/* ---------- Insights (month over month) ---------- */
+const insights = createInsights({
+  $, fmt, kc, CATS, catOf, cycleStart: (y, m) => cycleStart(y, m), getBudget: () => budget,
+  loadRange: async (from, to) => {
+    const snap = await getDocs(query(txCol(), where('t', '>=', from), where('t', '<', to)));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  }
+});
+$('insBtn').onclick = () => insights.open();
 
 /* ---------- Settings sheet ---------- */
 $('gear').onclick = () => $('settings').showModal();
