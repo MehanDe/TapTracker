@@ -10,7 +10,19 @@ A small, private web app that tracks credit card taps and shows where your money
 - Keeps a saved list of cards with a default.
 - Lets you choose the day each period starts, and an optional budget.
 - Syncs across devices and exports or imports CSV backups.
+- Tracks card payment plans (what is left, payments made), monthly fees charged to each card, and an estimate of what each card's next statement will be.
+- Can be added to the iPhone home screen and opens offline.
 
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html`, `style.css`, `app.js`, `insights.js` | The spending page and its Insights view |
+| `plans/` | The Payment plans page (plans, statements, monthly fees, backup) |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Home screen icon, name and offline support |
+| `firebase-config.js` | Your Firebase web app settings (you fill this in) |
+| `firestore.rules` | Security rules to publish in Firebase |
+| `SHORTCUT.md` | Setup for silent logging from an iPhone Shortcut |
 
 ## Set up your own copy
 
@@ -35,7 +47,11 @@ Firestore Database → **Rules**. Replace everything with the contents of `fires
 
 Open your site, create an account, then turn off **Enable create (sign-up)** under Firebase **Authentication → Settings → User actions**.
 
-### 5. Log taps automatically
+### 5. Add it to your home screen (optional)
+
+In Safari, open your site, tap **Share → Add to Home Screen**. The home screen copy keeps its own sign-in, so sign in once there.
+
+### 6. Log taps automatically
 
 Follow `SHORTCUT.md`.
 

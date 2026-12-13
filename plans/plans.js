@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, deleteDoc, onSnapshot, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "../firebase-config.js";
 
 const $ = id => document.getElementById(id);
@@ -24,13 +24,14 @@ let db;
 try { db = initializeFirestore(app, { localCache: persistentLocalCache() }); }
 catch { const m = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"); db = m.getFirestore(app); }
 
-let uid = null, plans = [], pays = [], cards = [], defaultCard = '';
-let unsubPlans = null, unsubPays = null;
-let editingId = null, payFor = null, openId = null;
+let uid = null, plans = [], pays = [], fees = [], monthTx = [], cards = [], defaultCard = '', cycleDay = 23;
+let unsubPlans = null, unsubPays = null, unsubFees = null, unsubTx = null;
+let editingId = null, editingFee = null, payFor = null, openId = null, tab = 'plans';
 
 const userDoc = () => doc(db, 'users', uid);
 const plansCol = () => collection(db, 'users', uid, 'plans');
 const payCol = () => collection(db, 'users', uid, 'pay');
+const feeCol = () => collection(db, 'users', uid, 'fees');
 
 onAuthStateChanged(auth, async user => {
   if (user) {
@@ -41,20 +42,21 @@ onAuthStateChanged(auth, async user => {
       const d = s.exists() ? s.data() : {};
       cards = Array.isArray(d.cards) ? d.cards : [];
       defaultCard = d.defaultCard || '';
+      cycleDay = d.cycleDay || 23;
     } catch {}
     subscribe();
+    setTab(location.hash === '#statements' ? 'statements' : location.hash === '#fees' ? 'fees' : 'plans');
   } else {
-    uid = null; plans = []; pays = [];
-    if (unsubPlans) { unsubPlans(); unsubPlans = null; }
-    if (unsubPays) { unsubPays(); unsubPays = null; }
-    for (const id of ['planSheet', 'paySheet', 'detail']) if ($(id).open) $(id).close();
+    uid = null; plans = []; pays = []; fees = []; monthTx = [];
+    for (const u of [unsubPlans, unsubPays, unsubFees, unsubTx]) if (u) u();
+    unsubPlans = unsubPays = unsubFees = unsubTx = null;
+    for (const id of ['planSheet', 'paySheet', 'detail', 'feeSheet']) if ($(id).open) $(id).close();
     $('app').hidden = true; $('fab').hidden = true; $('needSignin').hidden = false;
   }
 });
 
 function subscribe(){
-  if (unsubPlans) unsubPlans();
-  if (unsubPays) unsubPays();
+  for (const u of [unsubPlans, unsubPays, unsubFees, unsubTx]) if (u) u();
   const onErr = e => { $('status').textContent = 'Offline'; flash(e.message, true); };
   unsubPlans = onSnapshot(plansCol(), snap => {
     plans = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -65,6 +67,25 @@ function subscribe(){
     pays = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     render();
   }, onErr);
+  unsubFees = onSnapshot(feeCol(), snap => {
+    fees = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    render();
+  }, onErr);
+  // Only this billing period's purchases are needed for the expected statements.
+  const [ps, pe] = currentPeriod();
+  unsubTx = onSnapshot(query(collection(db, 'users', uid, 'tx'), where('t', '>=', ps.getTime()), where('t', '<', pe.getTime())), snap => {
+    monthTx = snap.docs.map(d => d.data());
+    render();
+  }, onErr);
+}
+
+/* ---------- Billing period (same rule as the spending page) ---------- */
+const lastDayOf = (y, m) => new Date(y, m + 1, 0).getDate();
+const cycleStart = (y, m) => new Date(y, m, Math.min(cycleDay, lastDayOf(y, m)));
+function currentPeriod(){
+  const n = new Date(); let m = n.getMonth();
+  if (n < cycleStart(n.getFullYear(), m)) m--;
+  return [cycleStart(n.getFullYear(), m), cycleStart(n.getFullYear(), m + 1)];
 }
 
 /* ---------- Numbers ---------- */
@@ -173,8 +194,48 @@ function render(){
   document.querySelectorAll('.pbar').forEach(el => { el.style.width = el.dataset.w + '%'; });
   $('overallBar').style.width = ($('overallBar').dataset.w || 0) + '%';
 
+  renderStatements();
+  renderFees();
   if (openId && $('detail').open) renderDetail();
 }
+
+function renderStatements(){
+  const by = new Map();
+  const get = c => { c = c || 'No card'; if (!by.has(c)) by.set(c, { card: c, taps: 0, nTaps: 0, plans: [], fees: [] }); return by.get(c); };
+  monthTx.forEach(x => { const g = get(x.card); g.taps += x.amt; g.nTaps++; });
+  plans.forEach(pl => { const s = stat(pl); if (!s.done && s.perMonth > 0) get(pl.card).plans.push({ name: pl.name, amt: s.perMonth }); });
+  fees.forEach(f => get(f.card).fees.push({ name: f.name, amt: f.amt }));
+  const sum = list => r2(list.reduce((t, x) => t + x.amt, 0));
+  const rows = [...by.values()].map(g => ({ ...g, taps: r2(g.taps), planSum: sum(g.plans), feeSum: sum(g.fees) }))
+    .map(g => ({ ...g, total: r2(g.taps + g.planSum + g.feeSum) }))
+    .filter(g => g.total > 0).sort((a, b) => b.total - a.total);
+  const [ps, pe] = currentPeriod();
+  $('stTotal').textContent = fmt(r2(rows.reduce((t, g) => t + g.total, 0)));
+  $('stSub').textContent = `${shortDate(ps)} to ${shortDate(new Date(pe.getTime() - DAY))}`;
+  const names = list => { const n = list.map(x => x.name); return n.length > 3 ? n.slice(0, 3).join(', ') + ` and ${n.length - 3} more` : n.join(', '); };
+  const line = (label, sub, amt) => `<div class="stline"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><span>${fmt(amt)}</span></div>`;
+  $('stCards').innerHTML = rows.map(g => `
+    <div class="stcard ${hueOf(g.card)}">
+      <div class="sthead"><h3><i class="dot"></i>${esc(g.card)}</h3><b>${fmt(g.total)}</b></div>
+      ${g.taps > 0 ? line('Taps so far', g.nTaps === 1 ? '1 purchase' : `${g.nTaps} purchases`, g.taps) : ''}
+      ${g.plans.length ? line('Plan installments', names(g.plans), g.planSum) : ''}
+      ${g.fees.length ? line('Monthly fees', names(g.fees), g.feeSum) : ''}
+    </div>`).join('') || '<p class="empty-note pad">Nothing yet. Taps, plan installments and monthly fees will add up here, card by card.</p>';
+  $('stNote').textContent = 'An estimate. It uses your billing period (change the start day in Settings), your monthly plan amounts and your monthly fees. Your bank closes statements on its own dates, so the real bill can differ.';
+}
+
+function renderFees(){
+  const list = fees.slice().sort((a, b) => (a.card || '').localeCompare(b.card || '') || b.amt - a.amt);
+  const total = r2(list.reduce((t, f) => t + f.amt, 0));
+  $('feeTotal').textContent = fmt(total);
+  const nCards = new Set(list.map(f => f.card || 'No card')).size;
+  $('feeSub').textContent = list.length ? `${list.length} ${list.length === 1 ? 'fee' : 'fees'} on ${nCards} ${nCards === 1 ? 'card' : 'cards'}` : 'No monthly fees yet. Tap + to add one.';
+  $('feeList').innerHTML = list.map(f => `<div class="plan fee ${hueOf(f.card || 'No card')}" role="button" tabindex="0" data-fee="${esc(f.id)}">
+      <div class="ptop"><b class="pname">${esc(f.name)}</b><span class="pleft">${fmt(f.amt)}</span></div>
+      <div class="pmeta"><span><i class="dot"></i> ${esc(f.card || 'No card')}${f.day ? ' · charged on the ' + ordinal(f.day) : ''}</span></div>
+    </div>`).join('');
+}
+const ordinal = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
 
 function renderDetail(){
   const p = plans.find(x => x.id === openId);
@@ -202,16 +263,28 @@ function renderDetail(){
 }
 
 /* ---------- Card picker ---------- */
-function fillCards(selected){
-  const opts = cards.slice();
+function fillCards(selId, rowId, selected){
+  const sel = $(selId), opts = cards.slice();
   if (selected && !opts.includes(selected)) opts.push(selected);
-  $('pCard').innerHTML = opts.map(c => `<option>${esc(c)}</option>`).join('') + '<option value="__new">New card…</option>';
+  sel.innerHTML = opts.map(c => `<option>${esc(c)}</option>`).join('') + '<option value="__new">New card…</option>';
   const want = selected || defaultCard || opts[0] || '__new';
-  $('pCard').value = want;
-  if ($('pCard').value !== want) $('pCard').value = '__new';
-  $('pNewCardRow').hidden = $('pCard').value !== '__new';
+  sel.value = want;
+  if (sel.value !== want) sel.value = '__new';
+  $(rowId).hidden = sel.value !== '__new';
 }
-$('pCard').onchange = () => { $('pNewCardRow').hidden = $('pCard').value !== '__new'; if (!$('pNewCardRow').hidden) $('pCardNew').focus(); };
+function wireCards(selId, rowId, newId){
+  $(selId).onchange = () => { $(rowId).hidden = $(selId).value !== '__new'; if (!$(rowId).hidden) $(newId).focus(); };
+}
+const cardFrom = (selId, newId) => { const v = $(selId).value; return v === '__new' ? $(newId).value.trim().slice(0, 60) : v; };
+function rememberCard(card){
+  if (card && !cards.includes(card) && cards.length < 20) {
+    cards = cards.concat(card);
+    if (!defaultCard) defaultCard = card;
+    setDoc(userDoc(), { cards, defaultCard }, { merge: true }).catch(() => {});
+  }
+}
+wireCards('pCard', 'pNewCardRow', 'pCardNew');
+wireCards('fCard', 'fNewCardRow', 'fCardNew');
 
 /* ---------- Add or edit a plan ---------- */
 function openPlan(p){
@@ -219,7 +292,7 @@ function openPlan(p){
   editingId = p ? p.id : null;
   $('planTitle').textContent = p ? 'Edit plan' : 'Add a payment plan';
   $('pName').value = p ? p.name : '';
-  fillCards(p ? p.card : '');
+  fillCards('pCard', 'pNewCardRow', p ? p.card : '');
   $('pCardNew').value = '';
   $('pTotal').value = p ? p.total : '';
   $('pLeft').value = p ? stat(p).left : '';
@@ -228,15 +301,14 @@ function openPlan(p){
   $('pDue').value = p && p.dueDay ? p.dueDay : '';
   $('planSheet').showModal();
 }
-$('fab').onclick = () => openPlan(null);
+$('fab').onclick = () => (tab === 'fees' ? openFee(null) : openPlan(null));
 $('planCancel').onclick = () => $('planSheet').close();
 
 $('planForm').onsubmit = async e => {
   e.preventDefault();
   const name = $('pName').value.trim().slice(0, 60);
   if (!name) return flash('Give the plan a name', true);
-  let card = $('pCard').value;
-  if (card === '__new') card = $('pCardNew').value.trim().slice(0, 60);
+  const card = cardFrom('pCard', 'pCardNew');
   const total = r2(parseFloat($('pTotal').value));
   if (!(total > 0)) return flash('Enter the total amount of the plan', true);
   const leftRaw = $('pLeft').value.trim();
@@ -259,11 +331,7 @@ $('planForm').onsubmit = async e => {
   try {
     const ref = old ? doc(db, 'users', uid, 'plans', old.id) : doc(plansCol());
     await setDoc(ref, data);
-    if (card && !cards.includes(card) && cards.length < 20) {
-      cards = cards.concat(card);
-      if (!defaultCard) defaultCard = card;
-      setDoc(userDoc(), { cards, defaultCard }, { merge: true }).catch(() => {});
-    }
+    rememberCard(card);
     $('planSheet').close();
     flash(old ? 'Plan updated' : 'Plan added');
   } catch (err) { flash(err.message, true); }
@@ -339,3 +407,118 @@ for (const id of ['groups', 'doneList']) $(id).onkeydown = e => {
 
 // When any sheet closes, make sure nothing keeps a focus ring.
 for (const id of ['planSheet', 'paySheet', 'detail']) $(id).addEventListener('close', () => letGo());
+
+/* ---------- Monthly fees ---------- */
+function openFee(f){
+  letGo();
+  editingFee = f ? f.id : null;
+  $('feeTitle').textContent = f ? 'Edit monthly fee' : 'Add a monthly fee';
+  $('fName').value = f ? f.name : '';
+  fillCards('fCard', 'fNewCardRow', f ? f.card : '');
+  $('fCardNew').value = '';
+  $('fAmt').value = f ? f.amt : '';
+  $('fDay').value = f && f.day ? f.day : '';
+  $('feeDelete').hidden = !f;
+  $('feeSheet').showModal();
+}
+$('feeCancel').onclick = () => $('feeSheet').close();
+$('feeForm').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('fName').value.trim().slice(0, 60);
+  if (!name) return flash('Give the fee a name', true);
+  const card = cardFrom('fCard', 'fCardNew');
+  const amt = r2(parseFloat($('fAmt').value));
+  if (!(amt > 0)) return flash('Enter the monthly amount', true);
+  const dayRaw = $('fDay').value.trim();
+  const day = dayRaw === '' ? null : parseInt(dayRaw, 10);
+  if (day != null && !(day >= 1 && day <= 28)) return flash('Day must be between 1 and 28', true);
+  const old = editingFee ? fees.find(x => x.id === editingFee) : null;
+  const data = { name, card, amt, t: old ? old.t : Date.now() };
+  if (day != null) data.day = day;
+  try {
+    await setDoc(old ? doc(db, 'users', uid, 'fees', old.id) : doc(feeCol()), data);
+    rememberCard(card);
+    $('feeSheet').close();
+    flash(old ? 'Fee updated' : 'Fee added');
+  } catch (err) { flash(err.message, true); }
+};
+$('feeDelete').onclick = async () => {
+  const f = fees.find(x => x.id === editingFee); if (!f) return;
+  if (!confirm(`Delete "${f.name}"?`)) return;
+  try { await deleteDoc(doc(db, 'users', uid, 'fees', f.id)); $('feeSheet').close(); flash('Fee deleted'); } catch (err) { flash(err.message, true); }
+};
+$('feeList').onclick = e => { const row = e.target.closest('[data-fee]'); if (row) openFee(fees.find(x => x.id === row.dataset.fee)); };
+$('feeList').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.fee) { e.preventDefault(); openFee(fees.find(x => x.id === e.target.dataset.fee)); } };
+$('feeSheet').addEventListener('close', () => letGo());
+
+/* ---------- Tabs ---------- */
+function setTab(t){
+  tab = t;
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  $('panelPlans').hidden = t !== 'plans';
+  $('panelStatements').hidden = t !== 'statements';
+  $('panelFees').hidden = t !== 'fees';
+  $('fab').hidden = !uid || t === 'statements';
+  $('fab').setAttribute('aria-label', t === 'fees' ? 'Add a monthly fee' : 'Add a payment plan');
+  try { history.replaceState(null, '', t === 'plans' ? location.pathname : '#' + t); } catch {}
+}
+document.querySelector('.seg').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) { letGo(); setTab(b.dataset.tab); } };
+
+/* ---------- Backup ---------- */
+const OK_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const num = (v, lo, hi, loOpen) => typeof v === 'number' && isFinite(v) && (loOpen ? v > lo : v >= lo) && v < hi;
+const str = (v, max, min = 0) => typeof v === 'string' && v.length >= min && v.length <= max;
+const day = v => v === undefined || (Number.isInteger(v) && v >= 1 && v <= 28);
+function cleanPlan(x){
+  if (!x || !OK_ID.test(x.id) || !str(x.name, 60, 1) || !str(x.card ?? '', 60) || !num(x.total, 0, 1e7, true) || !num(x.left0, 0, 1e7) || !num(x.monthly ?? 0, 0, 1e7) || !day(x.dueDay)) return null;
+  const d = { name: x.name, card: x.card ?? '', total: x.total, left0: x.left0, monthly: x.monthly ?? 0, t: typeof x.t === 'number' ? x.t : Date.now() };
+  if (x.dueDay !== undefined) d.dueDay = x.dueDay;
+  return [x.id, d];
+}
+function cleanPay(x){
+  if (!x || !OK_ID.test(x.id) || !str(x.plan, 40, 1) || typeof x.t !== 'number' || !num(x.amt, 0, 1e7, true) || !(x.note === undefined || str(x.note, 100))) return null;
+  const d = { plan: x.plan, t: x.t, amt: x.amt };
+  if (x.note) d.note = x.note;
+  return [x.id, d];
+}
+function cleanFee(x){
+  if (!x || !OK_ID.test(x.id) || !str(x.name, 60, 1) || !str(x.card ?? '', 60) || !num(x.amt, 0, 1e7, true) || !day(x.day)) return null;
+  const d = { name: x.name, card: x.card ?? '', amt: x.amt, t: typeof x.t === 'number' ? x.t : Date.now() };
+  if (x.day !== undefined) d.day = x.day;
+  return [x.id, d];
+}
+$('bkExport').onclick = () => {
+  const data = { app: 'tap-tracker', version: 1, exported: new Date().toISOString(), plans, payments: pays, fees };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  a.download = `tap-tracker-plans-${ymd(new Date())}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  flash('Backup downloaded');
+};
+$('bkImport').onclick = () => $('bkFile').click();
+$('bkFile').onchange = async () => {
+  const file = $('bkFile').files[0]; $('bkFile').value = '';
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { return flash('That file is not a backup', true); }
+  if (!data || data.app !== 'tap-tracker' || data.version !== 1) return flash('That file is not a Tap Tracker backup', true);
+  const take = (list, fn) => (Array.isArray(list) ? list : []).map(fn);
+  const P = take(data.plans, cleanPlan), Y = take(data.payments, cleanPay), F = take(data.fees, cleanFee);
+  const good = a => a.filter(Boolean), bad = [P, Y, F].reduce((t, a) => t + a.filter(x => !x).length, 0);
+  const total = good(P).length + good(Y).length + good(F).length;
+  if (!total) return flash('Nothing usable in that file', true);
+  const msg = `Restore ${good(P).length} plans, ${good(Y).length} payments and ${good(F).length} fees?\nItems with the same ID are replaced. Nothing else is deleted.` + (bad ? `\n${bad} damaged items will be skipped.` : '');
+  if (!confirm(msg)) return;
+  try {
+    const writes = [...good(P).map(([id, d]) => [doc(db, 'users', uid, 'plans', id), d]), ...good(Y).map(([id, d]) => [doc(db, 'users', uid, 'pay', id), d]), ...good(F).map(([id, d]) => [doc(db, 'users', uid, 'fees', id), d])];
+    for (let i = 0; i < writes.length; i += 400) {
+      const b = writeBatch(db);
+      writes.slice(i, i + 400).forEach(([ref, d]) => b.set(ref, d));
+      await b.commit();
+    }
+    flash(`Restored ${total} items`);
+  } catch (err) { flash(err.message, true); }
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js').catch(() => {});

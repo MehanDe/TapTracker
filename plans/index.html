@@ -7,8 +7,16 @@
 <meta name="referrer" content="no-referrer">
 <!-- Security policy: only this site's own code and Firebase may run or be contacted.
      If the page ever fails to load after an update, delete the next line to test, then tell me. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com; frame-src https://*.firebaseapp.com; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com; frame-src https://*.firebaseapp.com; base-uri 'none'; form-action 'self'; manifest-src 'self'; worker-src 'self'">
 <title>Payment plans</title>
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="../icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tap Tracker">
+<meta name="theme-color" content="#F4F5F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0D1014" media="(prefers-color-scheme: dark)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -34,22 +42,64 @@
   </section>
 
   <div id="app" hidden>
-    <section class="hero tight">
-      <p class="sub">Still owed</p>
-      <div class="total" id="owed"></div>
-      <p class="sub" id="owedSub"></p>
-      <div class="budget" id="overallWrap" hidden>
-        <div class="track"><i id="overallBar"></i></div>
-        <p id="overallNote"></p>
+    <div class="seg" role="tablist" aria-label="Sections">
+      <button type="button" role="tab" data-tab="plans" aria-selected="true">Plans</button>
+      <button type="button" role="tab" data-tab="statements" aria-selected="false">Statements</button>
+      <button type="button" role="tab" data-tab="fees" aria-selected="false">Fees</button>
+    </div>
+
+    <!-- Plans -->
+    <div id="panelPlans" role="tabpanel">
+      <section class="hero tight">
+        <p class="sub">Still owed</p>
+        <div class="total" id="owed"></div>
+        <p class="sub" id="owedSub"></p>
+        <div class="budget" id="overallWrap" hidden>
+          <div class="track"><i id="overallBar"></i></div>
+          <p id="overallNote"></p>
+        </div>
+        <p class="nextcard" id="nextDue" hidden></p>
+      </section>
+
+      <section id="groups"></section>
+
+      <details id="doneBox" hidden>
+        <summary>Paid off</summary>
+        <div id="doneList"></div>
+      </details>
+    </div>
+
+    <!-- Expected statement per card -->
+    <div id="panelStatements" role="tabpanel" hidden>
+      <section class="hero tight">
+        <p class="sub">Expected on your next statements</p>
+        <div class="total" id="stTotal"></div>
+        <p class="sub" id="stSub"></p>
+      </section>
+      <div id="stCards"></div>
+      <p class="fine pad" id="stNote"></p>
+    </div>
+
+    <!-- Monthly fees -->
+    <div id="panelFees" role="tabpanel" hidden>
+      <section class="hero tight">
+        <p class="sub">Monthly fees</p>
+        <div class="total" id="feeTotal"></div>
+        <p class="sub" id="feeSub"></p>
+      </section>
+      <div id="feeList"></div>
+    </div>
+
+    <details id="backupBox">
+      <summary>Backup</summary>
+      <div class="group">
+        <p class="hint">Download your plans, payments and monthly fees as one file. Purchases have their own CSV backup in Settings on the spending page.</p>
+        <div class="grid2">
+          <button class="btn ghost flush" id="bkExport" type="button">Download</button>
+          <button class="btn ghost flush" id="bkImport" type="button">Restore</button>
+        </div>
+        <input type="file" id="bkFile" accept="application/json,.json" hidden>
       </div>
-      <p class="nextcard" id="nextDue" hidden></p>
-    </section>
-
-    <section id="groups"></section>
-
-    <details id="doneBox" hidden>
-      <summary>Paid off</summary>
-      <div id="doneList"></div>
     </details>
   </div>
 </main>
@@ -81,6 +131,29 @@
     <input id="pDue" type="number" inputmode="numeric" min="1" max="28" placeholder="Optional, 1 to 28">
     <button class="btn" type="submit" id="planSave">Save</button>
     <button class="btn ghost" type="button" id="planCancel">Cancel</button>
+  </form>
+</dialog>
+
+<!-- Add or edit a monthly fee -->
+<dialog id="feeSheet">
+  <form id="feeForm" method="dialog">
+    <h2 id="feeTitle">Add a monthly fee</h2>
+    <label for="fName">What is it?</label>
+    <input id="fName" maxlength="60" autocomplete="off" placeholder="e.g. Netflix, Phone bill, Gym" required>
+    <label for="fCard">Charged to which card</label>
+    <select id="fCard"></select>
+    <div id="fNewCardRow" hidden>
+      <label for="fCardNew">New card name</label>
+      <input id="fCardNew" maxlength="60" autocomplete="off">
+    </div>
+    <label for="fAmt">Amount each month</label>
+    <input id="fAmt" type="number" inputmode="decimal" step="0.01" min="0.01" required>
+    <label for="fDay">Charged on day of the month</label>
+    <input id="fDay" type="number" inputmode="numeric" min="1" max="28" placeholder="Optional, 1 to 28">
+    <p class="fine">Only add fees that you do not tap for. A fee you also log as a purchase would count twice.</p>
+    <button class="btn" type="submit">Save</button>
+    <button class="btn ghost" type="button" id="feeCancel">Cancel</button>
+    <button class="btn danger" type="button" id="feeDelete" hidden>Delete fee</button>
   </form>
 </dialog>
 

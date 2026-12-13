@@ -1,0 +1,15 @@
+{
+  "name": "Tap Tracker",
+  "short_name": "Tap Tracker",
+  "description": "Private tracker for card taps, payment plans and monthly fees.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0D1014",
+  "theme_color": "#0D1014",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

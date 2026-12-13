@@ -485,3 +485,6 @@ $('importFile').onchange = async e => {
   } catch (err) { flash(err.message, true); }
   e.target.value = '';
 };
+
+/* ---------- Works offline and installs to the home screen ---------- */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

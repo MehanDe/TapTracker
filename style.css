@@ -262,3 +262,23 @@ a.icon{text-decoration:none}
 .pwho b{display:block;font-weight:500}
 .pwho span{display:block;font-size:.82rem;color:var(--muted)}
 #doneBox{margin-top:30px}
+
+/* ---------- Tabs, statements, fees ---------- */
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;background:var(--line);border-radius:14px;margin:10px 0 6px}
+.seg button{background:none;border:0;border-radius:10px;padding:9px 6px;font-weight:600;font-size:.92rem;color:var(--muted)}
+.seg button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.pad{padding:0 2px}
+.stcard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:12px}
+.sthead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:6px}
+.sthead h3{display:flex;align-items:center;gap:9px;font-size:1rem;margin:0;font-weight:600}
+.sthead b{font-size:1.3rem;font-weight:600;letter-spacing:-.02em}
+.stline{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:10px 0;border-top:1px solid var(--line);font-size:.92rem}
+.stline:first-of-type{margin-top:8px}
+.stline small{display:block;color:var(--muted);font-size:.8rem;margin-top:2px}
+.stline > span:last-child{font-weight:500;flex:none}
+.plan.fee .pmeta{margin-top:0}
+.plan.fee .pmeta .dot{display:inline-block;margin-right:4px;vertical-align:middle}
+.plan.fee .ptop{margin-bottom:6px}
+#backupBox{margin-top:34px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fine.pad{margin-top:16px}
