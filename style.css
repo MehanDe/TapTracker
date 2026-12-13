@@ -208,3 +208,36 @@ button.irow[aria-pressed="true"]{background:linear-gradient(90deg,transparent,tr
 .tbl td{padding:10px 0;border-bottom:1px solid var(--line)}
 .tbl .num{text-align:right}
 .tbl th:nth-child(n+2){text-align:right}
+
+/* ---------- Payment plans ---------- */
+a.icon{text-decoration:none}
+.back{display:inline-flex;align-items:center;gap:2px;color:var(--muted);text-decoration:none;font-size:.95rem;margin-left:-6px;padding:6px 0}
+.linkbtn{display:block;text-align:center;text-decoration:none}
+.hero .sub:first-child{margin:0 0 6px}
+.next{margin-top:16px;color:var(--ink)}
+.fine{font-size:.8rem;color:var(--muted);margin:-8px 0 14px}
+.pl-card{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:26px 0 2px}
+.pl-card h3{font-size:.95rem;margin:0;font-weight:600}
+.pl-card span{font-size:.82rem;color:var(--muted)}
+.plan{border-bottom:1px solid var(--line);padding:14px 0;cursor:pointer}
+.plan:last-child{border-bottom:0}
+.ptop{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:9px}
+.pname{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pleft{font-size:1.15rem;font-weight:600;letter-spacing:-.02em}
+.pbot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+.pmeta{font-size:.82rem;color:var(--muted);line-height:1.5}
+.plan.done .pmeta{margin:0}
+.plan.done .pleft{font-weight:500;color:var(--muted)}
+.urgent{color:var(--bad)}
+.quick{flex:none;margin:0}
+.plan .track i,.dhero .track i,#overallBar{background:var(--ok);width:0}
+.track.thick{height:8px;border-radius:8px;margin:14px 0 10px}
+.total.small{font-size:2.6rem}
+.dhero{padding:6px 0 22px}
+.dhero .sub{margin-top:4px}
+.dgroup{margin-top:26px}
+.prow{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:12px 0}
+.prow:last-child{border-bottom:0}
+.pwho{flex:1;min-width:0}
+.pwho b{display:block;font-weight:500}
+.pwho span{display:block;font-size:.82rem;color:var(--muted)}

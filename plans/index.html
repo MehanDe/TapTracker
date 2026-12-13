@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<!-- Security policy: only this site's own code and Firebase may run or be contacted.
+     If the page ever fails to load after an update, delete the next line to test, then tell me. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com; frame-src https://*.firebaseapp.com; base-uri 'none'; form-action 'self'">
+<title>Payment plans</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="toast" id="flash" hidden></div>
+
+<main>
+  <header class="top">
+    <a class="back" href="../" aria-label="Back to spending">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg>
+      Spending
+    </a>
+    <span class="status" id="status"></span>
+  </header>
+
+  <!-- Shown when nobody is signed in on this device -->
+  <section id="needSignin" hidden>
+    <h1>Payment plans</h1>
+    <p class="lead">Sign in on the spending page first, then come back here.</p>
+    <a class="btn linkbtn" href="../">Go to sign in</a>
+  </section>
+
+  <div id="app" hidden>
+    <section class="hero">
+      <p class="sub">Still owed</p>
+      <div class="total" id="owed"></div>
+      <p class="sub" id="owedSub"></p>
+      <div class="budget" id="overallWrap" hidden>
+        <div class="track"><i id="overallBar"></i></div>
+        <p id="overallNote"></p>
+      </div>
+      <p class="sub next" id="nextDue" hidden></p>
+    </section>
+
+    <section id="groups"></section>
+
+    <details id="doneBox" hidden>
+      <summary>Paid off</summary>
+      <div id="doneList"></div>
+    </details>
+  </div>
+</main>
+
+<button class="fab" id="fab" aria-label="Add a payment plan" hidden>
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+</button>
+
+<!-- Add or edit a plan -->
+<dialog id="planSheet">
+  <form id="planForm" method="dialog">
+    <h2 id="planTitle">Add a payment plan</h2>
+    <label for="pName">What is it?</label>
+    <input id="pName" maxlength="60" autocomplete="off" placeholder="e.g. Phone, Laptop, Furniture" required>
+    <label for="pCard">Which card</label>
+    <select id="pCard"></select>
+    <div id="pNewCardRow" hidden>
+      <label for="pCardNew">New card name</label>
+      <input id="pCardNew" maxlength="60" autocomplete="off">
+    </div>
+    <label for="pTotal">Total amount of the plan</label>
+    <input id="pTotal" type="number" inputmode="decimal" step="0.01" min="0.01" required>
+    <p class="fine">Include the interest or fees. This is the full amount you will pay back.</p>
+    <label for="pLeft" id="pLeftLabel">Still owed today</label>
+    <input id="pLeft" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Same as the total">
+    <label for="pMonthly">Monthly payment</label>
+    <input id="pMonthly" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Optional">
+    <label for="pDue">Due on day of the month</label>
+    <input id="pDue" type="number" inputmode="numeric" min="1" max="28" placeholder="Optional, 1 to 28">
+    <button class="btn" type="submit" id="planSave">Save</button>
+    <button class="btn ghost" type="button" id="planCancel">Cancel</button>
+  </form>
+</dialog>
+
+<!-- Record a payment -->
+<dialog id="paySheet">
+  <form id="payForm" method="dialog">
+    <h2 id="payTitle">Record a payment</h2>
+    <label for="yAmt">Amount paid</label>
+    <input id="yAmt" type="number" inputmode="decimal" step="0.01" min="0.01" required>
+    <label for="yDate">Date</label>
+    <input id="yDate" type="date" required>
+    <label for="yNote">Note</label>
+    <input id="yNote" maxlength="100" autocomplete="off" placeholder="Optional">
+    <button class="btn" type="submit">Save payment</button>
+    <button class="btn ghost" type="button" id="payCancel">Cancel</button>
+  </form>
+</dialog>
+
+<!-- One plan: progress and payment history -->
+<dialog id="detail" class="full">
+  <div class="sheethead">
+    <h2 id="dName"></h2>
+    <button class="textbtn" id="dClose" type="button">Done</button>
+  </div>
+  <p class="sub" id="dCard"></p>
+  <div class="dhero">
+    <div class="total small" id="dLeft"></div>
+    <p class="sub">left to pay</p>
+    <div class="track thick"><i id="dBar"></i></div>
+    <p class="sub" id="dNote"></p>
+  </div>
+  <button class="btn" id="dPay" type="button">Record a payment</button>
+  <div class="group dgroup">
+    <h3>Payments you made</h3>
+    <div id="dPays"></div>
+  </div>
+  <button class="btn ghost" id="dEdit" type="button">Edit plan</button>
+  <button class="btn danger" id="dDelete" type="button">Delete plan</button>
+</dialog>
+
+<script type="module" src="plans.js"></script>
+</body>
+</html>
