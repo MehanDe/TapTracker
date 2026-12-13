@@ -342,6 +342,10 @@ const insights = createInsights({
     return snap.docs.map(d => ({ id: d.id, ...d.data() }));
   }
 });
+$('menuBtn').onclick = () => $('menu').showModal();
+$('closeMenu').onclick = () => $('menu').close();
+// Close the menu first (capture phase) so the page you picked opens on its own.
+$('menu').addEventListener('click', e => { if (e.target.closest('.mrow')) $('menu').close(); }, true);
 $('insBtn').onclick = () => insights.open();
 
 /* ---------- Settings sheet ---------- */

@@ -112,17 +112,24 @@ function dueText(p, s){
 function planRow(p, s){
   const due = dueText(p, s);
   const urgent = !s.paidForDue && s.days != null && s.days <= 3;
-  const bits = [`Paid ${fmt(s.paid)} of ${fmt(p.total)}`];
-  if (s.n) bits.push(s.n === 1 ? '1 payment left' : `${s.n} payments left`);
+  const second = [];
+  if (s.n) second.push(s.n === 1 ? '1 payment left' : `${s.n} payments left`);
   return `<div class="plan" role="button" tabindex="0" data-id="${esc(p.id)}">
     <div class="ptop"><b class="pname">${esc(p.name)}</b><span class="pleft">${fmt(s.left)}</span></div>
     <div class="track"><i class="pbar" data-w="${(s.share * 100).toFixed(1)}"></i></div>
+    <div class="ppaid">Paid ${fmt(s.paid)} of ${fmt(p.total)}</div>
     <div class="pbot">
-      <span class="pmeta">${esc(bits.join(' · '))}${due ? `<br><span class="${urgent ? 'urgent' : ''}">${esc(due)}</span>` : ''}</span>
-      ${s.perMonth > 0 ? `<button class="btn small quick" type="button" data-pay="${esc(p.id)}">Pay ${fmt(s.perMonth)}</button>` : `<button class="btn small ghost quick" type="button" data-pay="${esc(p.id)}">Add payment</button>`}
+      <div class="pmeta">
+        ${second.length ? `<span>${esc(second.join(' · '))}</span>` : ''}
+        ${due ? `<span class="${urgent ? 'urgent' : ''}">${esc(due)}</span>` : ''}
+      </div>
+      ${s.perMonth > 0 ? `<button class="btn small ghost quick" type="button" data-pay="${esc(p.id)}">Pay ${fmt(s.perMonth)}</button>` : `<button class="btn small ghost quick" type="button" data-pay="${esc(p.id)}">Add payment</button>`}
     </div>
   </div>`;
 }
+
+// A small colour per card so the groups are easy to tell apart.
+const hueOf = name => { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 'hue' + (h % 6); };
 
 function render(){
   if (!uid) return;
@@ -145,7 +152,7 @@ function render(){
 
   const soon = active.filter(r => r.s.due && !r.s.paidForDue).sort((a, b) => a.s.due - b.s.due)[0];
   $('nextDue').hidden = !soon;
-  if (soon) $('nextDue').textContent = `Next payment: ${soon.p.name}, ${shortDate(soon.s.due)}${soon.s.perMonth ? ' · ' + fmt(soon.s.perMonth) : ''}`;
+  if (soon) $('nextDue').textContent = `Next payment: ${soon.p.name} on ${shortDate(soon.s.due)}${soon.s.perMonth ? ' · ' + fmt(soon.s.perMonth) : ''}`;
 
   // Group by the card each plan is on, biggest balance first.
   const by = new Map();
@@ -155,7 +162,7 @@ function render(){
     left: r2(list.reduce((t, r) => t + r.s.left, 0)), mo: r2(list.reduce((t, r) => t + r.s.perMonth, 0))
   })).sort((a, b) => b.left - a.left);
   $('groups').innerHTML = groups.map(g => `
-    <div class="pl-card"><h3>${esc(g.card)}</h3><span>${fmt(g.left)} left${g.mo ? ' · ' + fmt(g.mo) + '/mo' : ''}</span></div>
+    <div class="pl-card ${hueOf(g.card)}"><h3><i class="dot"></i>${esc(g.card)}</h3><span>${fmt(g.left)} left${g.mo ? ' · ' + fmt(g.mo) + '/mo' : ''}</span></div>
     ${g.list.map(r => planRow(r.p, r.s)).join('')}`).join('');
 
   $('doneBox').hidden = !finished.length;
@@ -208,6 +215,7 @@ $('pCard').onchange = () => { $('pNewCardRow').hidden = $('pCard').value !== '__
 
 /* ---------- Add or edit a plan ---------- */
 function openPlan(p){
+  letGo();
   editingId = p ? p.id : null;
   $('planTitle').textContent = p ? 'Edit plan' : 'Add a payment plan';
   $('pName').value = p ? p.name : '';
@@ -262,10 +270,12 @@ $('planForm').onsubmit = async e => {
 };
 
 /* ---------- Record a payment ---------- */
+const letGo = () => { const a = document.activeElement; if (a && a !== document.body) a.blur(); };
 function openPay(id){
   const p = plans.find(x => x.id === id); if (!p) return;
   const s = stat(p);
   payFor = id;
+  letGo();
   $('payTitle').textContent = 'Payment on ' + p.name;
   $('yAmt').value = s.perMonth > 0 ? s.perMonth : s.left;
   $('yDate').value = ymd(new Date());
@@ -292,7 +302,7 @@ $('payForm').onsubmit = async e => {
 };
 
 /* ---------- Detail ---------- */
-function openDetail(id){ openId = id; renderDetail(); $('detail').showModal(); }
+function openDetail(id){ letGo(); openId = id; renderDetail(); $('detail').showModal(); }
 $('dClose').onclick = () => $('detail').close();
 $('detail').addEventListener('close', () => { openId = null; });
 $('dPay').onclick = () => openPay(openId);
@@ -326,3 +336,6 @@ $('doneList').onclick = onList;
 for (const id of ['groups', 'doneList']) $(id).onkeydown = e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('plan')) { e.preventDefault(); onList(e); }
 };
+
+// When any sheet closes, make sure nothing keeps a focus ring.
+for (const id of ['planSheet', 'paySheet', 'detail']) $(id).addEventListener('close', () => letGo());
