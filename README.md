@@ -12,6 +12,7 @@ A small, private web app that tracks credit card taps and shows where your money
 - Syncs across devices and exports or imports CSV backups.
 - Tracks card payment plans (what is left, payments made), monthly fees charged to each card, and an estimate of what each card's next statement will be.
 - Can be added to the iPhone home screen and opens offline.
+- Optional iPhone widget (see `WIDGET.md`).
 
 ## Files
 
@@ -19,6 +20,7 @@ A small, private web app that tracks credit card taps and shows where your money
 |---|---|
 | `index.html`, `style.css`, `app.js`, `insights.js` | The spending page and its Insights view |
 | `plans/` | The Payment plans page (plans, statements, monthly fees, backup) |
+| `cards.js` | Shared card editor (rename, credit or debit, statement closing and due days) |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Home screen icon, name and offline support |
 | `firebase-config.js` | Your Firebase web app settings (you fill this in) |
 | `firestore.rules` | Security rules to publish in Firebase |

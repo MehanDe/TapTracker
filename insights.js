@@ -88,7 +88,8 @@ export function createInsights(h){
     const m = new Map();
     periods.forEach((p, i) => p.tx.filter(pred).forEach(x => {
       const k = x.merchant.toLowerCase();
-      let r = m.get(k); if (!r) { r = { name: x.merchant, per: new Map(), cnt: new Map() }; m.set(k, r); }
+      let r = m.get(k); if (!r) { r = { key: k, name: x.merchant, per: new Map(), cnt: new Map(), cards: new Map() }; m.set(k, r); }
+      r.cards.set(x.card || '', (r.cards.get(x.card || '') || 0) + 1);
       r.per.set(i, Math.max(r.per.get(i) || 0, x.amt));
       r.cnt.set(i, (r.cnt.get(i) || 0) + 1);
     }));
@@ -98,7 +99,8 @@ export function createInsights(h){
       if (Math.max(...r.cnt.values()) > 2) return;   // a standing charge bills once a period, not every few days
       const vals = [...r.per.values()].sort((a, b) => a - b), med = vals[Math.floor(vals.length / 2)];
       if ((vals[vals.length - 1] - vals[0]) / med > 0.15) return;   // amounts too different to be a standing charge
-      out.push({ name: r.name, amt: med, n: r.per.size });
+      const card = [...r.cards.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      out.push({ name: r.name, amt: med, n: r.per.size, card, match: r.key });
     });
     return out.sort((a, b) => b.amt - a.amt).slice(0, 6);
   }
@@ -267,7 +269,18 @@ export function createInsights(h){
     if (!list.length) { box.append(el('p', 'empty-note', 'Nothing yet. A charge shows here once the same merchant bills about the same amount in three or more periods.')); return; }
     list.forEach(r => {
       const row = el('div', 'irow plain'), mid = el('span', 'mid'), right = el('span', 'rt');
-      mid.append(el('span', 'nm', r.name), el('span', 'sub2', `Seen in ${r.n} of the last 6 periods`));
+      mid.append(el('span', 'nm', r.name), el('span', 'sub2', `Seen in ${r.n} of the last 6 periods${r.card ? ', on ' + r.card : ''}`));
+      if (h.addBill) {
+        const b = el('button', 'textbtn addbill', 'Add as monthly bill'); b.type = 'button';
+        b.onclick = async () => {
+          b.disabled = true;
+          try {
+            const res = await h.addBill({ name: r.name, amt: r.amt, card: r.card, match: r.match });
+            b.textContent = res === 'exists' ? 'Already in Bills' : 'Added to Bills';
+          } catch { b.disabled = false; b.textContent = 'Could not add. Try again'; }
+        };
+        mid.append(b);
+      }
       right.append(el('span', 'amt', fmt(r.amt)), el('span', 'delta', 'each period'));
       row.append(mid, right); box.append(row);
     });

@@ -2,6 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, deleteDoc, onSnapshot, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "../firebase-config.js";
+import { createCardEditor } from "../cards.js";
 
 const $ = id => document.getElementById(id);
 const fmt = n => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(n);
@@ -24,14 +25,15 @@ let db;
 try { db = initializeFirestore(app, { localCache: persistentLocalCache() }); }
 catch { const m = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"); db = m.getFirestore(app); }
 
-let uid = null, plans = [], pays = [], fees = [], monthTx = [], cards = [], defaultCard = '', cycleDay = 23;
-let unsubPlans = null, unsubPays = null, unsubFees = null, unsubTx = null;
+let uid = null, plans = [], pays = [], fees = [], recentTx = [], cards = [], defaultCard = '', cycleDay = 23, cardInfo = {}, cardAlias = {};
+let paidIds = new Set(), unsubs = [], loaded = new Set();
 let editingId = null, editingFee = null, payFor = null, openId = null, tab = 'plans';
 
 const userDoc = () => doc(db, 'users', uid);
 const plansCol = () => collection(db, 'users', uid, 'plans');
 const payCol = () => collection(db, 'users', uid, 'pay');
 const feeCol = () => collection(db, 'users', uid, 'fees');
+const stmtCol = () => collection(db, 'users', uid, 'stmt');
 
 onAuthStateChanged(auth, async user => {
   if (user) {
@@ -43,50 +45,33 @@ onAuthStateChanged(auth, async user => {
       cards = Array.isArray(d.cards) ? d.cards : [];
       defaultCard = d.defaultCard || '';
       cycleDay = d.cycleDay || 23;
+      cardInfo = d.cardInfo && typeof d.cardInfo === 'object' ? d.cardInfo : {};
+      cardAlias = d.cardAlias && typeof d.cardAlias === 'object' ? d.cardAlias : {};
     } catch {}
     subscribe();
     setTab(location.hash === '#statements' ? 'statements' : location.hash === '#fees' ? 'fees' : 'plans');
   } else {
-    uid = null; plans = []; pays = []; fees = []; monthTx = [];
-    for (const u of [unsubPlans, unsubPays, unsubFees, unsubTx]) if (u) u();
-    unsubPlans = unsubPays = unsubFees = unsubTx = null;
+    uid = null; plans = []; pays = []; fees = []; recentTx = []; paidIds = new Set(); loaded = new Set(); cardInfo = {}; cardAlias = {};
+    unsubs.forEach(u => u()); unsubs = [];
     for (const id of ['planSheet', 'paySheet', 'detail', 'feeSheet']) if ($(id).open) $(id).close();
     $('app').hidden = true; $('fab').hidden = true; $('needSignin').hidden = false;
   }
 });
 
 function subscribe(){
-  for (const u of [unsubPlans, unsubPays, unsubFees, unsubTx]) if (u) u();
+  unsubs.forEach(u => u()); unsubs = []; loaded = new Set();
   const onErr = e => { $('status').textContent = 'Offline'; flash(e.message, true); };
-  unsubPlans = onSnapshot(plansCol(), snap => {
-    plans = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    $('status').textContent = snap.metadata.fromCache ? 'Offline copy' : '';
-    render();
-  }, onErr);
-  unsubPays = onSnapshot(payCol(), snap => {
-    pays = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    render();
-  }, onErr);
-  unsubFees = onSnapshot(feeCol(), snap => {
-    fees = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    render();
-  }, onErr);
-  // Only this billing period's purchases are needed for the expected statements.
-  const [ps, pe] = currentPeriod();
-  unsubTx = onSnapshot(query(collection(db, 'users', uid, 'tx'), where('t', '>=', ps.getTime()), where('t', '<', pe.getTime())), snap => {
-    monthTx = snap.docs.map(d => d.data());
-    render();
-  }, onErr);
+  const watch = (name, target, apply) => unsubs.push(onSnapshot(target, snap => { apply(snap); loaded.add(name); render(); }, onErr));
+  watch('plans', plansCol(), snap => { plans = snap.docs.map(d => ({ id: d.id, ...d.data() })); $('status').textContent = snap.metadata.fromCache ? 'Offline copy' : ''; });
+  watch('pays', payCol(), snap => { pays = snap.docs.map(d => ({ id: d.id, ...d.data() })); });
+  watch('fees', feeCol(), snap => { fees = snap.docs.map(d => ({ id: d.id, ...d.data() })); });
+  watch('stmt', stmtCol(), snap => { paidIds = new Set(snap.docs.map(d => d.id)); });
+  // The last ten weeks of purchases cover the open statement and the one before it, whatever each card's closing day is.
+  const from = startOfToday().getTime() - 70 * DAY;
+  watch('tx', query(collection(db, 'users', uid, 'tx'), where('t', '>=', from)), snap => { recentTx = snap.docs.map(d => d.data()); });
 }
 
-/* ---------- Billing period (same rule as the spending page) ---------- */
 const lastDayOf = (y, m) => new Date(y, m + 1, 0).getDate();
-const cycleStart = (y, m) => new Date(y, m, Math.min(cycleDay, lastDayOf(y, m)));
-function currentPeriod(){
-  const n = new Date(); let m = n.getMonth();
-  if (n < cycleStart(n.getFullYear(), m)) m--;
-  return [cycleStart(n.getFullYear(), m), cycleStart(n.getFullYear(), m + 1)];
-}
 
 /* ---------- Numbers ---------- */
 function nextDue(p){
@@ -196,44 +181,140 @@ function render(){
 
   renderStatements();
   renderFees();
+  queueOwed(owed, monthly, soon);
   if (openId && $('detail').open) renderDetail();
 }
 
-function renderStatements(){
-  const by = new Map();
-  const get = c => { c = c || 'No card'; if (!by.has(c)) by.set(c, { card: c, taps: 0, nTaps: 0, plans: [], fees: [] }); return by.get(c); };
-  monthTx.forEach(x => { const g = get(x.card); g.taps += x.amt; g.nTaps++; });
-  plans.forEach(pl => { const s = stat(pl); if (!s.done && s.perMonth > 0) get(pl.card).plans.push({ name: pl.name, amt: s.perMonth }); });
-  fees.forEach(f => get(f.card).fees.push({ name: f.name, amt: f.amt }));
-  const sum = list => r2(list.reduce((t, x) => t + x.amt, 0));
-  const rows = [...by.values()].map(g => ({ ...g, taps: r2(g.taps), planSum: sum(g.plans), feeSum: sum(g.fees) }))
-    .map(g => ({ ...g, total: r2(g.taps + g.planSum + g.feeSum) }))
-    .filter(g => g.total > 0).sort((a, b) => b.total - a.total);
-  const [ps, pe] = currentPeriod();
-  $('stTotal').textContent = fmt(r2(rows.reduce((t, g) => t + g.total, 0)));
-  $('stSub').textContent = `${shortDate(ps)} to ${shortDate(new Date(pe.getTime() - DAY))}`;
-  const names = list => { const n = list.map(x => x.name); return n.length > 3 ? n.slice(0, 3).join(', ') + ` and ${n.length - 3} more` : n.join(', '); };
-  const line = (label, sub, amt) => `<div class="stline"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><span>${fmt(amt)}</span></div>`;
-  $('stCards').innerHTML = rows.map(g => `
-    <div class="stcard ${hueOf(g.card)}">
-      <div class="sthead"><h3><i class="dot"></i>${esc(g.card)}</h3><b>${fmt(g.total)}</b></div>
-      ${g.taps > 0 ? line('Taps so far', g.nTaps === 1 ? '1 purchase' : `${g.nTaps} purchases`, g.taps) : ''}
-      ${g.plans.length ? line('Plan installments', names(g.plans), g.planSum) : ''}
-      ${g.fees.length ? line('Monthly fees', names(g.fees), g.feeSum) : ''}
-    </div>`).join('') || '<p class="empty-note pad">Nothing yet. Taps, plan installments and monthly fees will add up here, card by card.</p>';
-  $('stNote').textContent = 'An estimate. It uses your billing period (change the start day in Settings), your monthly plan amounts and your monthly fees. Your bank closes statements on its own dates, so the real bill can differ.';
+/* ---------- Expected statements, card by card ---------- */
+const hash = s => { let h = 5381; for (const c of s) h = ((h << 5) + h + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
+const cardKey = c => c || 'No card';
+const dateOn = (y, m, d) => new Date(y, m, Math.min(d, lastDayOf(y, m)));
+const dayAfter = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+const defaultClose = () => (cycleDay <= 1 ? 31 : cycleDay - 1);   // the 23rd to 22nd period closes on the 22nd
+const infoOf = card => { const i = cardInfo[card] || {}; return { kind: i.kind === 'debit' ? 'debit' : 'credit', close: i.close || defaultClose(), due: i.due || null, custom: !!(i.close || i.due) }; };
+function closings(close){
+  const t = startOfToday();
+  let next = dateOn(t.getFullYear(), t.getMonth(), close);
+  if (next < t) next = dateOn(t.getFullYear(), t.getMonth() + 1, close);
+  const prev = dateOn(next.getFullYear(), next.getMonth() - 1, close);
+  const prev2 = dateOn(prev.getFullYear(), prev.getMonth() - 1, close);
+  return { next, prev, prev2 };
+}
+// The first due day that comes after a statement closes.
+const dueAfter = (E, dueDay) => dueDay ? dateOn(E.getFullYear(), E.getMonth() + (dueDay > E.getDate() ? 0 : 1), dueDay) : null;
+const stmtId = (card, E) => 's' + hash(card) + '_' + ymd(E).replace(/-/g, '');
+const daysTo = d => Math.round((d - startOfToday()) / DAY);
+const dueLine = d => { if (!d) return ''; const n = daysTo(d); return n < 0 ? `Was due ${shortDate(d)}` : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : `Pay by ${shortDate(d)} · in ${n} days`; };
+
+// Everything that lands on one card's statement that closed on E (the one before closed on P).
+function stmtAmount(card, E, P, activePlans){
+  const from = dayAfter(P).getTime(), to = dayAfter(E).getTime();
+  const mine = recentTx.filter(x => cardKey(x.card) === card && x.t >= from && x.t < to);
+  const seen = new Set(mine.map(x => (x.merchant || '').toLowerCase()));
+  const planList = activePlans.filter(r => cardKey(r.p.card) === card).map(r => ({ name: r.p.name, amt: r.s.perMonth }));
+  // A bill that came from Insights already shows up as a purchase once it has been charged. Count it once.
+  const feeList = fees.filter(f => cardKey(f.card) === card && !(f.match && seen.has(f.match))).map(f => ({ name: f.name, amt: f.amt }));
+  const sum = l => r2(l.reduce((t, x) => t + x.amt, 0));
+  const taps = r2(mine.reduce((t, x) => t + x.amt, 0));
+  return { taps, nTaps: mine.length, plans: planList, planSum: sum(planList), fees: feeList, feeSum: sum(feeList), total: r2(taps + sum(planList) + sum(feeList)) };
 }
 
+let stRows = new Map(), billedUnpaid = 0;
+function renderStatements(){
+  const activePlans = plans.map(p => ({ p, s: stat(p) })).filter(r => !r.s.done && r.s.perMonth > 0);
+  const names = new Set([...cards, ...recentTx.map(x => cardKey(x.card)), ...plans.map(p => cardKey(p.card)), ...fees.map(f => cardKey(f.card))]);
+  const credit = [], debit = [];
+  stRows = new Map();
+  for (const card of names) {
+    const info = infoOf(card);
+    if (info.kind === 'debit') { debit.push(card); continue; }
+    const { next, prev, prev2 } = closings(info.close);
+    const cur = stmtAmount(card, next, prev, activePlans), billed = stmtAmount(card, prev, prev2, activePlans);
+    if (cur.total <= 0 && billed.total <= 0) continue;
+    const id = stmtId(card, prev), row = { card, info, cur, billed, id, paid: paidIds.has(id), prev, next, billDue: dueAfter(prev, info.due), nextDue: dueAfter(next, info.due) };
+    stRows.set(id, row); credit.push(row);
+  }
+  const open = r => (r.paid ? 0 : r.billed.total);
+  credit.sort((a, b) => (open(b) + b.cur.total) - (open(a) + a.cur.total));
+  const billedSum = r2(credit.reduce((t, r) => t + open(r), 0)), curSum = r2(credit.reduce((t, r) => t + r.cur.total, 0));
+  billedUnpaid = billedSum;
+  $('stTotal').textContent = fmt(r2(billedSum + curSum));
+  $('stSub').textContent = credit.length ? `${fmt(billedSum)} already billed · ${fmt(curSum)} still building` : '';
+
+  const names3 = list => { const n = list.map(x => x.name); return n.length > 3 ? n.slice(0, 3).join(', ') + ` and ${n.length - 3} more` : n.join(', '); };
+  const line = (label, sub, amt) => `<div class="stline"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><span>${fmt(amt)}</span></div>`;
+  const head = (card, tag) => `<div class="sthead"><h3><i class="dot"></i>${esc(card)}${tag ? `<span class="tag">${tag}</span>` : ''}</h3><button class="textbtn" type="button" data-editcard="${esc(card)}">Edit</button></div>`;
+
+  const creditHtml = credit.map(r => {
+    const n = r.billDue ? daysTo(r.billDue) : null;
+    let billed = '';
+    if (r.billed.total > 0 && !r.paid) billed = `<div class="stbill">
+        <div class="stbill-top"><span>Statement closed ${esc(shortDate(r.prev))}</span><b>${fmt(r.billed.total)}</b></div>
+        <div class="stbill-due ${n != null && n <= 3 ? 'urgent' : ''}">${r.billDue ? esc(dueLine(r.billDue)) : 'Set a due day to see a countdown'}</div>
+        <button class="btn small" type="button" data-paid="${esc(r.id)}">Mark as paid</button>
+      </div>`;
+    else if (r.billed.total > 0) billed = `<div class="stpaid"><span>Statement closed ${esc(shortDate(r.prev))} · ${fmt(r.billed.total)} paid</span><button class="textbtn" type="button" data-unpaid="${esc(r.id)}">Undo</button></div>`;
+    const nextHead = `<div class="stnext"><span>Next statement, closes ${esc(shortDate(r.next))}${r.nextDue ? ' · due ' + esc(shortDate(r.nextDue)) : ''}</span><b>${fmt(r.cur.total)}</b></div>`;
+    return `<div class="stcard ${hueOf(r.card)}">${head(r.card)}
+      ${r.info.custom ? '' : '<p class="fine nomargin">Using your billing period. Tap Edit to set this card\'s real closing and due days.</p>'}
+      ${billed}${r.cur.total > 0 ? nextHead : ''}
+      ${r.cur.taps > 0 ? line('Taps so far', r.cur.nTaps === 1 ? '1 purchase' : `${r.cur.nTaps} purchases`, r.cur.taps) : ''}
+      ${r.cur.plans.length ? line('Plan installments', names3(r.cur.plans), r.cur.planSum) : ''}
+      ${r.cur.fees.length ? line('Monthly bills', names3(r.cur.fees), r.cur.feeSum) : ''}
+    </div>`;
+  }).join('');
+
+  const debitHtml = debit.map(card => {
+    const bills = fees.filter(f => cardKey(f.card) === card).sort((a, b) => (a.day || 99) - (b.day || 99));
+    if (!bills.length) return '';
+    return `<div class="stcard ${hueOf(card)}">${head(card, 'Debit')}
+      ${bills.map(f => line(f.name, f.day ? 'Comes out on the ' + ordinal(f.day) : '', f.amt)).join('')}
+      <div class="stline strong"><span>Each month</span><span>${fmt(r2(bills.reduce((t, f) => t + f.amt, 0)))}</span></div>
+    </div>`;
+  }).join('');
+
+  $('stCards').innerHTML = (creditHtml || '') + (debitHtml ? `<p class="stlabel">Paid from your accounts</p>${debitHtml}` : '')
+    || '<p class="empty-note pad">Nothing yet. Taps, plan installments and monthly bills will add up here, card by card.</p>';
+  $('stNote').textContent = 'An estimate. Each credit card uses its own statement closing day, and plans and bills count at their monthly amounts. Mark a statement as paid once you have paid it.';
+}
+
+$('stCards').onclick = async e => {
+  const ed = e.target.closest('[data-editcard]');
+  if (ed) { letGo(); return cardEditor.open(ed.dataset.editcard); }
+  const pd = e.target.closest('[data-paid]'), un = e.target.closest('[data-unpaid]');
+  const id = pd ? pd.dataset.paid : un ? un.dataset.unpaid : null;
+  if (!id) return;
+  const row = stRows.get(id); if (!row) return;
+  try {
+    if (pd) { await setDoc(doc(db, 'users', uid, 'stmt', id), { card: row.card, end: row.prev.getTime(), amt: row.billed.total, t: Date.now() }); flash(`${row.card} statement marked as paid`); }
+    else { await deleteDoc(doc(db, 'users', uid, 'stmt', id)); flash('Back to unpaid'); }
+  } catch (err) { flash(err.message, true); }
+};
+
+function nextOccurrence(day){
+  const t = startOfToday();
+  let d = new Date(t.getFullYear(), t.getMonth(), day);
+  if (d < t) d = new Date(t.getFullYear(), t.getMonth() + 1, day);
+  return d;
+}
 function renderFees(){
-  const list = fees.slice().sort((a, b) => (a.card || '').localeCompare(b.card || '') || b.amt - a.amt);
+  const list = fees.slice().sort((a, b) => cardKey(a.card).localeCompare(cardKey(b.card)) || b.amt - a.amt);
   const total = r2(list.reduce((t, f) => t + f.amt, 0));
+  const onDebit = r2(list.filter(f => infoOf(cardKey(f.card)).kind === 'debit').reduce((t, f) => t + f.amt, 0));
   $('feeTotal').textContent = fmt(total);
-  const nCards = new Set(list.map(f => f.card || 'No card')).size;
-  $('feeSub').textContent = list.length ? `${list.length} ${list.length === 1 ? 'fee' : 'fees'} on ${nCards} ${nCards === 1 ? 'card' : 'cards'}` : 'No monthly fees yet. Tap + to add one.';
-  $('feeList').innerHTML = list.map(f => `<div class="plan fee ${hueOf(f.card || 'No card')}" role="button" tabindex="0" data-fee="${esc(f.id)}">
+  $('feeSub').textContent = list.length
+    ? `${list.length} ${list.length === 1 ? 'bill' : 'bills'}${onDebit > 0 ? ` · ${fmt(onDebit)} from debit, ${fmt(r2(total - onDebit))} on credit` : ''}`
+    : 'No monthly bills yet. Tap + to add rent, phone, electricity and the like.';
+  const soon = list.filter(f => f.day).map(f => ({ f, d: nextOccurrence(f.day) })).sort((a, b) => a.d - b.d)[0];
+  $('feeNext').hidden = !soon;
+  if (soon) $('feeNext').textContent = `Next bill: ${soon.f.name} on ${shortDate(soon.d)} · ${fmt(soon.f.amt)}`;
+  $('feeList').innerHTML = list.map(f => {
+    const debit = infoOf(cardKey(f.card)).kind === 'debit';
+    return `<div class="plan fee ${hueOf(cardKey(f.card))}" role="button" tabindex="0" data-fee="${esc(f.id)}">
       <div class="ptop"><b class="pname">${esc(f.name)}</b><span class="pleft">${fmt(f.amt)}</span></div>
-      <div class="pmeta"><span><i class="dot"></i> ${esc(f.card || 'No card')}${f.day ? ' · charged on the ' + ordinal(f.day) : ''}</span></div>
-    </div>`).join('');
+      <div class="pmeta"><span><i class="dot"></i> ${esc(cardKey(f.card))}${debit ? ' (debit)' : ''}${f.day ? ' · charged on the ' + ordinal(f.day) : ''}</span></div>
+    </div>`;
+  }).join('');
 }
 const ordinal = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
 
@@ -262,6 +343,15 @@ function renderDetail(){
   $('dPays').innerHTML = html || '<p class="empty-note">No payments yet.</p>';
 }
 
+
+const cardEditor = createCardEditor({
+  db, uid: () => uid,
+  get: () => ({ cards, defaultCard, cardInfo, cardAlias }),
+  set: s => { ({ cards, defaultCard, cardInfo, cardAlias } = s); },
+  flash,
+  done: () => render()
+});
+
 /* ---------- Card picker ---------- */
 function fillCards(selId, rowId, selected){
   const sel = $(selId), opts = cards.slice();
@@ -276,11 +366,13 @@ function wireCards(selId, rowId, newId){
   $(selId).onchange = () => { $(rowId).hidden = $(selId).value !== '__new'; if (!$(rowId).hidden) $(newId).focus(); };
 }
 const cardFrom = (selId, newId) => { const v = $(selId).value; return v === '__new' ? $(newId).value.trim().slice(0, 60) : v; };
-function rememberCard(card){
+function rememberCard(card, kind){
   if (card && !cards.includes(card) && cards.length < 20) {
     cards = cards.concat(card);
     if (!defaultCard) defaultCard = card;
-    setDoc(userDoc(), { cards, defaultCard }, { merge: true }).catch(() => {});
+    if (kind === 'debit') cardInfo = { ...cardInfo, [card]: { kind: 'debit' } };
+    setDoc(userDoc(), { cards, defaultCard, cardInfo }, { mergeFields: ['cards', 'defaultCard', 'cardInfo'] }).catch(() => {});
+    render();
   }
 }
 wireCards('pCard', 'pNewCardRow', 'pCardNew');
@@ -412,10 +504,10 @@ for (const id of ['planSheet', 'paySheet', 'detail']) $(id).addEventListener('cl
 function openFee(f){
   letGo();
   editingFee = f ? f.id : null;
-  $('feeTitle').textContent = f ? 'Edit monthly fee' : 'Add a monthly fee';
+  $('feeTitle').textContent = f ? 'Edit monthly bill' : 'Add a monthly bill';
   $('fName').value = f ? f.name : '';
   fillCards('fCard', 'fNewCardRow', f ? f.card : '');
-  $('fCardNew').value = '';
+  $('fCardNew').value = ''; $('fKind').value = 'credit';
   $('fAmt').value = f ? f.amt : '';
   $('fDay').value = f && f.day ? f.day : '';
   $('feeDelete').hidden = !f;
@@ -425,7 +517,7 @@ $('feeCancel').onclick = () => $('feeSheet').close();
 $('feeForm').onsubmit = async e => {
   e.preventDefault();
   const name = $('fName').value.trim().slice(0, 60);
-  if (!name) return flash('Give the fee a name', true);
+  if (!name) return flash('Give the bill a name', true);
   const card = cardFrom('fCard', 'fCardNew');
   const amt = r2(parseFloat($('fAmt').value));
   if (!(amt > 0)) return flash('Enter the monthly amount', true);
@@ -435,17 +527,18 @@ $('feeForm').onsubmit = async e => {
   const old = editingFee ? fees.find(x => x.id === editingFee) : null;
   const data = { name, card, amt, t: old ? old.t : Date.now() };
   if (day != null) data.day = day;
+  if (old && old.match) data.match = old.match;
   try {
+    rememberCard(card, $('fCard').value === '__new' ? $('fKind').value : 'credit');
     await setDoc(old ? doc(db, 'users', uid, 'fees', old.id) : doc(feeCol()), data);
-    rememberCard(card);
     $('feeSheet').close();
-    flash(old ? 'Fee updated' : 'Fee added');
+    flash(old ? 'Bill updated' : 'Bill added');
   } catch (err) { flash(err.message, true); }
 };
 $('feeDelete').onclick = async () => {
   const f = fees.find(x => x.id === editingFee); if (!f) return;
   if (!confirm(`Delete "${f.name}"?`)) return;
-  try { await deleteDoc(doc(db, 'users', uid, 'fees', f.id)); $('feeSheet').close(); flash('Fee deleted'); } catch (err) { flash(err.message, true); }
+  try { await deleteDoc(doc(db, 'users', uid, 'fees', f.id)); $('feeSheet').close(); flash('Bill deleted'); } catch (err) { flash(err.message, true); }
 };
 $('feeList').onclick = e => { const row = e.target.closest('[data-fee]'); if (row) openFee(fees.find(x => x.id === row.dataset.fee)); };
 $('feeList').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.fee) { e.preventDefault(); openFee(fees.find(x => x.id === e.target.dataset.fee)); } };
@@ -459,7 +552,7 @@ function setTab(t){
   $('panelStatements').hidden = t !== 'statements';
   $('panelFees').hidden = t !== 'fees';
   $('fab').hidden = !uid || t === 'statements';
-  $('fab').setAttribute('aria-label', t === 'fees' ? 'Add a monthly fee' : 'Add a payment plan');
+  $('fab').setAttribute('aria-label', t === 'fees' ? 'Add a monthly bill' : 'Add a payment plan');
   try { history.replaceState(null, '', t === 'plans' ? location.pathname : '#' + t); } catch {}
 }
 document.querySelector('.seg').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) { letGo(); setTab(b.dataset.tab); } };
@@ -481,14 +574,32 @@ function cleanPay(x){
   if (x.note) d.note = x.note;
   return [x.id, d];
 }
+function cleanCardSettings(c){
+  if (!c || typeof c !== 'object') return null;
+  const cardsOk = Array.isArray(c.cards) ? c.cards.filter(x => str(x, 60, 1)).slice(0, 20) : [];
+  const info = {};
+  Object.entries(c.cardInfo && typeof c.cardInfo === 'object' ? c.cardInfo : {}).slice(0, 20).forEach(([k, v]) => {
+    if (!str(k, 60, 1) || !v || typeof v !== 'object') return;
+    const i = { kind: v.kind === 'debit' ? 'debit' : 'credit' };
+    if (Number.isInteger(v.close) && v.close >= 1 && v.close <= 31) i.close = v.close;
+    if (Number.isInteger(v.due) && v.due >= 1 && v.due <= 28) i.due = v.due;
+    info[k] = i;
+  });
+  const alias = {};
+  Object.entries(c.cardAlias && typeof c.cardAlias === 'object' ? c.cardAlias : {}).slice(0, 40).forEach(([k, v]) => { if (str(k, 60, 1) && str(v, 60, 1)) alias[k] = v; });
+  if (!cardsOk.length && !Object.keys(info).length) return null;
+  return { cards: cardsOk, defaultCard: str(c.defaultCard, 60) ? c.defaultCard : '', cardInfo: info, cardAlias: alias };
+}
 function cleanFee(x){
   if (!x || !OK_ID.test(x.id) || !str(x.name, 60, 1) || !str(x.card ?? '', 60) || !num(x.amt, 0, 1e7, true) || !day(x.day)) return null;
+  if (!(x.match === undefined || str(x.match, 120))) return null;
   const d = { name: x.name, card: x.card ?? '', amt: x.amt, t: typeof x.t === 'number' ? x.t : Date.now() };
   if (x.day !== undefined) d.day = x.day;
+  if (x.match) d.match = x.match;
   return [x.id, d];
 }
 $('bkExport').onclick = () => {
-  const data = { app: 'tap-tracker', version: 1, exported: new Date().toISOString(), plans, payments: pays, fees };
+  const data = { app: 'tap-tracker', version: 1, exported: new Date().toISOString(), plans, payments: pays, fees, cardSettings: { cards, defaultCard, cardInfo, cardAlias } };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = `tap-tracker-plans-${ymd(new Date())}.json`;
@@ -504,11 +615,11 @@ $('bkFile').onchange = async () => {
   try { data = JSON.parse(await file.text()); } catch { return flash('That file is not a backup', true); }
   if (!data || data.app !== 'tap-tracker' || data.version !== 1) return flash('That file is not a Tap Tracker backup', true);
   const take = (list, fn) => (Array.isArray(list) ? list : []).map(fn);
-  const P = take(data.plans, cleanPlan), Y = take(data.payments, cleanPay), F = take(data.fees, cleanFee);
+  const P = take(data.plans, cleanPlan), Y = take(data.payments, cleanPay), F = take(data.fees, cleanFee), CS = cleanCardSettings(data.cardSettings);
   const good = a => a.filter(Boolean), bad = [P, Y, F].reduce((t, a) => t + a.filter(x => !x).length, 0);
-  const total = good(P).length + good(Y).length + good(F).length;
+  const total = good(P).length + good(Y).length + good(F).length + (CS ? 1 : 0);
   if (!total) return flash('Nothing usable in that file', true);
-  const msg = `Restore ${good(P).length} plans, ${good(Y).length} payments and ${good(F).length} fees?\nItems with the same ID are replaced. Nothing else is deleted.` + (bad ? `\n${bad} damaged items will be skipped.` : '');
+  const msg = `Restore ${good(P).length} plans, ${good(Y).length} payments and ${good(F).length} bills${CS ? ', plus your card settings' : ''}?\nItems with the same ID are replaced. Nothing else is deleted.` + (bad ? `\n${bad} damaged items will be skipped.` : '');
   if (!confirm(msg)) return;
   try {
     const writes = [...good(P).map(([id, d]) => [doc(db, 'users', uid, 'plans', id), d]), ...good(Y).map(([id, d]) => [doc(db, 'users', uid, 'pay', id), d]), ...good(F).map(([id, d]) => [doc(db, 'users', uid, 'fees', id), d])];
@@ -517,8 +628,23 @@ $('bkFile').onchange = async () => {
       writes.slice(i, i + 400).forEach(([ref, d]) => b.set(ref, d));
       await b.commit();
     }
+    if (CS) { await setDoc(userDoc(), CS, { mergeFields: ['cards', 'defaultCard', 'cardInfo', 'cardAlias'] }); ({ cards, defaultCard, cardInfo, cardAlias } = CS); }
     flash(`Restored ${total} items`);
   } catch (err) { flash(err.message, true); }
 };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js').catch(() => {});
+
+/* ---------- Numbers for the iPhone widget (see WIDGET.md) ---------- */
+let lastOwed = '', owedTimer = 0;
+function queueOwed(owed, monthly, soon){
+  if (!uid || loaded.size < 5) return;   // wait until everything has loaded once
+  const nextDue = soon ? `${soon.p.name}, ${shortDate(soon.s.due)}`.slice(0, 80) : '';
+  const data = { owed: r2(owed), monthly: r2(monthly), billed: billedUnpaid, nextDue };
+  const key = JSON.stringify(data);
+  if (key === lastOwed) return;
+  clearTimeout(owedTimer);
+  owedTimer = setTimeout(() => {
+    setDoc(doc(db, 'users', uid, 'summary', 'now'), { ...data, owedAt: Date.now() }, { merge: true }).then(() => { lastOwed = key; }).catch(() => {});
+  }, 1500);
+}

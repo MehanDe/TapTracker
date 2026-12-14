@@ -282,3 +282,24 @@ a.icon{text-decoration:none}
 #backupBox{margin-top:34px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .fine.pad{margin-top:16px}
+
+/* card rows in settings */
+.cardrow .cn{display:block;flex:1;min-width:0}
+.cardrow .cn small{display:block;color:var(--muted);font-size:.8rem;margin-top:1px}
+.addbill{align-self:flex-start;font-size:.85rem;padding:2px 0}
+.addbill:disabled{color:var(--muted)}
+
+/* statements: billed block, debit boxes */
+.sthead .textbtn{padding:0 2px;font-size:.9rem}
+.sthead .tag{margin-left:8px}
+.stbill{background:var(--bg);border-radius:14px;padding:14px;margin:12px 0 4px}
+.stbill-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:.92rem}
+.stbill-top b{font-size:1.15rem;font-weight:600}
+.stbill-due{font-size:.85rem;color:var(--muted);margin:4px 0 12px}
+.stbill .btn.small{width:100%}
+.stpaid{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--muted);font-size:.84rem;margin:10px 0 2px}
+.stnext{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:14px;font-size:.92rem}
+.stnext b{font-size:1.15rem;font-weight:600}
+.stlabel{font-size:.82rem;color:var(--muted);margin:30px 2px 0;font-weight:500}
+.stline.strong{font-weight:600}
+.fine.nomargin{margin:2px 0 0}

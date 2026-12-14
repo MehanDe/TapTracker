@@ -3,6 +3,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWith
 import { initializeFirestore, persistentLocalCache, collection, doc, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, query, where, orderBy, limit, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { createInsights } from "./insights.js";
+import { createCardEditor, describeCard } from "./cards.js";
 
 const $ = id => document.getElementById(id);
 const fmt = n => new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(n);
@@ -61,7 +62,7 @@ try { db = initializeFirestore(app, { localCache: persistentLocalCache() }); }
 catch { const m = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"); db = m.getFirestore(app); }
 
 let uid = null, tx = [], unsub = null, inboxUnsub = null, budget = 0, filterCat = null, editing = null;
-let cards = [], defaultCard = '';
+let cards = [], defaultCard = '', cardInfo = {}, cardAlias = {};
 const inboxBusy = new Set();
 let known = new Map();            // merchant (lowercase) -> what you last did there, used for quick entry
 let prevTx = [], prevToken = 0;   // purchases from the period before the one on screen
@@ -85,7 +86,7 @@ async function addTx({amt, merchant, card, t, id, cat, note}){
   const rec = {
     t: when, amt: a,
     merchant: ((merchant||'').trim() || 'Unknown').slice(0, 120),
-    card: ((card||'').trim() || defaultCard || 'Card').slice(0, 60),
+    card: (cardAlias[(card||'').trim()] || (card||'').trim() || defaultCard || 'Card').slice(0, 60),
     cat: cat || '', note: (note||'').slice(0, 100)
   };
   await setDoc(doc(txCol(), id || keyId(when, a, rec.merchant, rec.card)), rec);
@@ -124,7 +125,7 @@ function ensureCard(name){
 }
 function renderCards(){
   $('cardList').innerHTML = cards.map((c, i) =>
-    `<div class="rule"><span>${esc(c)}</span>${c === defaultCard ? '<span class="tag">Default</span>' : `<button class="textbtn" data-def="${i}">Make default</button>`}<button class="textbtn danger" data-rm="${i}" aria-label="Remove ${esc(c)}">Remove</button></div>`
+    `<div class="rule cardrow"><span class="cn">${esc(c)}<small>${esc(describeCard(cardInfo[c], c === defaultCard))}</small></span><button class="textbtn" data-edit="${i}" aria-label="Edit ${esc(c)}">Edit</button></div>`
   ).join('') || '<p class="empty-note">No cards yet. Add the ones you use.</p>';
 }
 $('addCard').onclick = async () => {
@@ -135,13 +136,15 @@ $('addCard').onclick = async () => {
   cards = cards.concat(n); if (!defaultCard) defaultCard = n;
   try { await saveCards(); $('cardName').value = ''; renderCards(); flash('Card added'); } catch (e) { flash(e.message, true); }
 };
-$('cardList').onclick = async e => {
-  const d = e.target.closest('[data-def]'), r = e.target.closest('[data-rm]');
-  if (!d && !r) return;
-  if (d) defaultCard = cards[+d.dataset.def];
-  if (r) { const gone = cards[+r.dataset.rm]; cards = cards.filter((_, i) => i !== +r.dataset.rm); if (defaultCard === gone) defaultCard = cards[0] || ''; }
-  try { await saveCards(); renderCards(); } catch (err) { flash(err.message, true); }
-};
+$('cardList').onclick = e => { const b = e.target.closest('[data-edit]'); if (b) cardEditor.open(cards[+b.dataset.edit]); };
+// Rename, credit or debit, closing and due day, make default, remove: one shared editor (cards.js).
+const cardEditor = createCardEditor({
+  db, uid: () => uid,
+  get: () => ({ cards, defaultCard, cardInfo, cardAlias }),
+  set: s => { ({ cards, defaultCard, cardInfo, cardAlias } = s); },
+  flash,
+  done: () => { renderCards(); loadHistory().then(fillMerchantList); render(); }
+});
 function fillCardSelect(selected){
   const opts = cards.slice();
   if (selected && !opts.includes(selected)) opts.push(selected);
@@ -251,6 +254,8 @@ function render(){
     $('budgetNote').textContent = total > budget ? `${fmt(total-budget)} over your ${fmt(budget)} budget` : `${fmt(budget-total)} left of ${fmt(budget)}`;
   } else $('budgetWrap').hidden = true;
 
+  queueSummary(total, isCur, ps, lastDay);
+
   // categories
   const byCat = {};
   tx.forEach(x => { const c = catOf(x); byCat[c] = (byCat[c]||0) + x.amt; });
@@ -282,6 +287,20 @@ function render(){
   $('list').innerHTML = html || (term ? '<p class="empty-note">No purchases match your search.</p>' : '<p class="empty-note">No purchases yet. Tap to pay with a watched card, or use the + button to add one.</p>');
 }
 
+// A tiny summary document the iPhone widget reads (see WIDGET.md). Only the current period is written.
+let lastSummary = '', summaryTimer = 0;
+function queueSummary(total, isCur, ps, lastDay){
+  if (!uid || !isCur) return;
+  const period = ps.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) + ' to ' + lastDay.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+  const spent = Math.round(total * 100) / 100;
+  const key = spent + '|' + period;
+  if (key === lastSummary) return;
+  clearTimeout(summaryTimer);
+  summaryTimer = setTimeout(() => {
+    setDoc(doc(db, 'users', uid, 'summary', 'now'), { spent, period, spentAt: Date.now() }, { merge: true }).then(() => { lastSummary = key; }).catch(() => {});
+  }, 1500);
+}
+
 function renderRules(){
   $('rules').innerHTML = userRules.map((r,i) => `<div class="rule"><span>${esc(r.k)}</span><span class="dot ${kc(r.c)}"></span><span>${esc(r.c)}</span><button class="textbtn" data-i="${i}" aria-label="Remove rule for ${esc(r.k)}">Remove</button></div>`).join('')
     || '<p class="empty-note">No rules yet.</p>';
@@ -296,7 +315,7 @@ onAuthStateChanged(auth, async user => {
   if (user) {
     uid = user.uid;
     $('auth').hidden = true; $('app').hidden = false; $('fab').hidden = false;
-    $('uidBox').value = uid;
+    maskUid();
     try {
       const s = await getDoc(userDoc());
       const d = s.exists() ? s.data() : {};
@@ -305,6 +324,8 @@ onAuthStateChanged(auth, async user => {
       userRules = Array.isArray(d.rules) ? d.rules : [];
       cards = Array.isArray(d.cards) ? d.cards : [];
       defaultCard = d.defaultCard || '';
+      cardInfo = d.cardInfo && typeof d.cardInfo === 'object' ? d.cardInfo : {};
+      cardAlias = d.cardAlias && typeof d.cardAlias === 'object' ? d.cardAlias : {};
       view = anchorFor(new Date());
     } catch {}
     renderRules(); renderCards();
@@ -313,7 +334,7 @@ onAuthStateChanged(auth, async user => {
     watchInbox();
     await flushPending();
   } else {
-    uid = null; tx = []; cards = []; defaultCard = ''; known = new Map(); prevTx = [];
+    uid = null; tx = []; cards = []; defaultCard = ''; cardInfo = {}; cardAlias = {}; known = new Map(); prevTx = [];
     if ($('settings').open) $('settings').close();
     if (unsub) { unsub(); unsub = null; }
     if (inboxUnsub) { inboxUnsub(); inboxUnsub = null; }
@@ -331,12 +352,21 @@ async function copy(text, msg){
   try { await navigator.clipboard.writeText(text); flash(msg); }
   catch { flash('Could not copy. Press and hold the user ID to select it instead.', true); }
 }
-$('copyUid').onclick = () => copy(uid, 'User ID copied');
+// The user ID stays hidden. Copying it shows it for a few seconds, then hides it again.
+const MASK = '\u2022'.repeat(14);
+function maskUid(){ clearTimeout(maskUid.t); $('uidBox').value = MASK; }
+$('copyUid').onclick = () => { $('uidBox').value = uid; clearTimeout(maskUid.t); maskUid.t = setTimeout(maskUid, 6000); copy(uid, 'User ID copied'); };
 $('copyToken').onclick = () => { const t = auth.currentUser && auth.currentUser.refreshToken; if (t) copy(t, 'Token copied'); else flash('Sign in again to get a token', true); };
 
 /* ---------- Insights (month over month) ---------- */
 const insights = createInsights({
   $, fmt, kc, CATS, catOf, cycleStart: (y, m) => cycleStart(y, m), getBudget: () => budget,
+  addBill: async ({ name, amt, card, match }) => {
+    const dup = await getDocs(query(collection(db, 'users', uid, 'fees'), where('match', '==', match)));
+    if (!dup.empty) return 'exists';
+    await setDoc(doc(collection(db, 'users', uid, 'fees')), { name: name.slice(0, 60), card: (card || '').slice(0, 60), amt: Math.round(amt * 100) / 100, match: match.slice(0, 120), t: Date.now() });
+    return 'added';
+  },
   loadRange: async (from, to) => {
     const snap = await getDocs(query(txCol(), where('t', '>=', from), where('t', '<', to)));
     return snap.docs.map(d => ({ id: d.id, ...d.data() }));

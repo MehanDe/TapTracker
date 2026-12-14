@@ -1,6 +1,6 @@
 // Keeps the app available offline. Bump VERSION to force every device to refetch the app files.
-const VERSION = 'tt-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'insights.js', 'firebase-config.js', 'manifest.webmanifest',
+const VERSION = 'tt-v2';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'insights.js', 'cards.js', 'firebase-config.js', 'manifest.webmanifest',
   'plans/', 'plans/index.html', 'plans/plans.js', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

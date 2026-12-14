@@ -45,7 +45,7 @@
     <div class="seg" role="tablist" aria-label="Sections">
       <button type="button" role="tab" data-tab="plans" aria-selected="true">Plans</button>
       <button type="button" role="tab" data-tab="statements" aria-selected="false">Statements</button>
-      <button type="button" role="tab" data-tab="fees" aria-selected="false">Fees</button>
+      <button type="button" role="tab" data-tab="fees" aria-selected="false">Bills</button>
     </div>
 
     <!-- Plans -->
@@ -72,7 +72,7 @@
     <!-- Expected statement per card -->
     <div id="panelStatements" role="tabpanel" hidden>
       <section class="hero tight">
-        <p class="sub">Expected on your next statements</p>
+        <p class="sub">Still to pay on your credit cards</p>
         <div class="total" id="stTotal"></div>
         <p class="sub" id="stSub"></p>
       </section>
@@ -83,9 +83,10 @@
     <!-- Monthly fees -->
     <div id="panelFees" role="tabpanel" hidden>
       <section class="hero tight">
-        <p class="sub">Monthly fees</p>
+        <p class="sub">Monthly bills</p>
         <div class="total" id="feeTotal"></div>
         <p class="sub" id="feeSub"></p>
+        <p class="nextcard" id="feeNext" hidden></p>
       </section>
       <div id="feeList"></div>
     </div>
@@ -93,7 +94,7 @@
     <details id="backupBox">
       <summary>Backup</summary>
       <div class="group">
-        <p class="hint">Download your plans, payments and monthly fees as one file. Purchases have their own CSV backup in Settings on the spending page.</p>
+        <p class="hint">Download your plans, payments, monthly bills and card settings as one file. Purchases have their own CSV backup in Settings on the spending page.</p>
         <div class="grid2">
           <button class="btn ghost flush" id="bkExport" type="button">Download</button>
           <button class="btn ghost flush" id="bkImport" type="button">Restore</button>
@@ -134,23 +135,25 @@
   </form>
 </dialog>
 
-<!-- Add or edit a monthly fee -->
+<!-- Add or edit a monthly bill -->
 <dialog id="feeSheet">
   <form id="feeForm" method="dialog">
-    <h2 id="feeTitle">Add a monthly fee</h2>
+    <h2 id="feeTitle">Add a monthly bill</h2>
     <label for="fName">What is it?</label>
-    <input id="fName" maxlength="60" autocomplete="off" placeholder="e.g. Netflix, Phone bill, Gym" required>
-    <label for="fCard">Charged to which card</label>
+    <input id="fName" maxlength="60" autocomplete="off" placeholder="e.g. Rent, Phone, Electricity, Netflix" required>
+    <label for="fCard">Paid from which card or account</label>
     <select id="fCard"></select>
     <div id="fNewCardRow" hidden>
       <label for="fCardNew">New card name</label>
       <input id="fCardNew" maxlength="60" autocomplete="off">
+      <label for="fKind">Type</label>
+      <select id="fKind"><option value="credit">Credit card</option><option value="debit">Debit card or bank account</option></select>
     </div>
     <label for="fAmt">Amount each month</label>
     <input id="fAmt" type="number" inputmode="decimal" step="0.01" min="0.01" required>
-    <label for="fDay">Charged on day of the month</label>
+    <label for="fDay">Day of the month it is taken</label>
     <input id="fDay" type="number" inputmode="numeric" min="1" max="28" placeholder="Optional, 1 to 28">
-    <p class="fine">Only add fees that you do not tap for. A fee you also log as a purchase would count twice.</p>
+    <p class="fine">Rent, phone, electricity and subscriptions. Skip anything you tap for, or it will count twice.</p>
     <button class="btn" type="submit">Save</button>
     <button class="btn ghost" type="button" id="feeCancel">Cancel</button>
     <button class="btn danger" type="button" id="feeDelete" hidden>Delete fee</button>
